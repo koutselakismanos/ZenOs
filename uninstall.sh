@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Removes the links made by install.sh and restores the newest backups. Packages stay installed.
+# Removes what install.sh and `zen theme` added, and restores the newest backups. Packages stay installed.
 set -euo pipefail
 
 REPO="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,4 +20,13 @@ for dest in "$CONFIG/hypr" "$CONFIG/quickshell/desk" "$HOME/.local/bin/zen"; do
         echo "Restored ${backups[-1]}"
     fi
 done
+if command -v python3 >/dev/null 2>&1; then
+    "$REPO/bin/zen-theme" --remove
+    echo "Removed the colours given to other apps"
+fi
+hypr_apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications/hyprland-mimeapps.list"
+if [ -L "$hypr_apps" ] && [ "$(readlink "$hypr_apps")" = /usr/share/applications/gnome-mimeapps.list ]; then
+    rm "$hypr_apps"
+    echo "Removed link $hypr_apps"
+fi
 echo "Packages and your settings in $CONFIG/zen were not removed."

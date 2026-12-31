@@ -3,6 +3,8 @@ local prefs = require("prefs")
 
 hl.env("XCURSOR_SIZE", "24")
 hl.env("DESK_MOD", prefs.mod)   -- so the shell shows the right key
+hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")   -- so Qt apps take the desktop's colours
+hl.env("DESK_CORNERS", prefs.corner_line)
 hl.config({
     input = {
         kb_layout = prefs.keyboard,

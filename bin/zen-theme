@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""Gives other apps the colours of the desktop. Run by the shell; `--remove` undoes it.
+
+It only writes its own files, plus one marked line that includes them. Where a file
+of yours already sets the same thing, yours is left as it is.
+"""
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME") or Path.home())
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
+DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "zen"
+
+MARK = "Written by zen theme"
+TAG = "Added by zen theme"
+
+GTK4_CSS = CONFIG / "gtk-4.0/zen.css"
+GTK3_CSS = CONFIG / "gtk-3.0/zen.css"
+QT_CONF = CONFIG / "qt6ct/qt6ct.conf"
+QT_COLORS = CONFIG / "qt6ct/colors/zen.conf"
+PALETTE = DATA / "org.gnome.Ptyxis/palettes/zen.palette"
+KITTY = CONFIG / "kitty/zen.conf"
+FOOT = CONFIG / "foot/zen.ini"
+GHOSTTY = CONFIG / "ghostty/themes/zen"
+OURS = [GTK4_CSS, GTK3_CSS, QT_CONF, QT_COLORS, PALETTE, KITTY, FOOT, GHOSTTY]
+
+# The files of yours that get one line, and that line.
+INCLUDES = {
+    CONFIG / "gtk-4.0/gtk.css": f'@import url("zen.css"); /* {TAG} */\n',
+    CONFIG / "gtk-3.0/gtk.css": f'@import url("zen.css"); /* {TAG} */\n',
+    CONFIG / "kitty/kitty.conf": f"# {TAG}\ninclude zen.conf\n",
+    CONFIG / "foot/foot.ini": f"# {TAG}\ninclude={FOOT}\n",
+    CONFIG / "ghostty/config": f"# {TAG}\ntheme = zen\n",
+}
+
+INTERFACE = "org.gnome.desktop.interface"
+PTYXIS = "org.gnome.Ptyxis"
+ACCENTS = {"blue": "#3584e4", "teal": "#2190a4", "green": "#3a944a", "yellow": "#c88800",
+           "orange": "#ed5b00", "red": "#e62d42", "pink": "#d56199", "purple": "#9141ac"}
+
+
+# --- files
+
+def read(path):
+    try:
+        return path.read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        return None
+
+
+def write(path, text, force=False):
+    """Writes in one step. Says whether anything was written."""
+    path = Path(os.path.realpath(path))  # a linked file stays a link
+    if not force and read(path) == text:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".zen-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(text)
+        os.chmod(temp, mode)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+    return True
+
+
+def mine(path):
+    text = read(path)
+    if text is None:
+        return not os.path.lexists(path)
+    return MARK in text[:300]
+
+
+def own(path, text, force=False):
+    return mine(path) and write(path, text, force)
+
+
+def include(path):
+    line = INCLUDES[path]
+    text = read(path)
+    if text is None:
+        if os.path.lexists(path):
+            return  # there, but not readable
+        text = ""
+    wanted = line.strip().splitlines()[-1].split(" /*")[0]
+    if not any(row.strip().startswith(wanted) for row in text.splitlines()):
+        write(path, line + text)
+
+
+# --- colour
+
+def rgb(h):
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def hexed(c):
+    return "#" + "".join(f"{round(min(1, max(0, v)) * 255):02x}" for v in c)
+
+
+def mix(a, b, t):
+    return hexed(x + (y - x) * t for x, y in zip(rgb(a), rgb(b)))
+
+
+def contrast(a, b):
+    def lum(h):
+        r, g, bl = (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in rgb(h))
+        return .2126 * r + .7152 * g + .0722 * bl
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + .05) / (lo + .05)
+
+
+def oklch(light, chroma, hue):
+    a, b = chroma * math.cos(math.radians(hue)), chroma * math.sin(math.radians(hue))
+    l = (light + .3963377774 * a + .2158037573 * b) ** 3
+    m = (light - .1055613458 * a - .0638541728 * b) ** 3
+    s = (light - .0894841775 * a - 1.291485548 * b) ** 3
+
+    def gamma(v):
+        v = min(1, max(0, v))
+        return 12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055
+    return hexed((gamma(4.0767416621 * l - 3.3077115913 * m + .2309699292 * s),
+                  gamma(-1.2684380046 * l + 2.6097574011 * m - .3413193965 * s),
+                  gamma(-.0041960863 * l - .7034186147 * m + 1.707614701 * s)))
+
+
+def readable(colour, bg, toward, least=4.6):
+    """Moves a colour toward white or black until it can be read on bg."""
+    for step in range(21):
+        c = mix(colour, toward, step / 20)
+        if contrast(c, bg) >= least:
+            return c
+    return toward
+
+
+def accent_name(colour):
+    def hsv(h):
+        r, g, b = rgb(h)
+        top, low = max(r, g, b), min(r, g, b)
+        d = top - low
+        if not d:
+            return 0, 0
+        hue = (g - b) / d if top == r else 2 + (b - r) / d if top == g else 4 + (r - g) / d
+        return hue * 60 % 360, d / top
+    hue, sat = hsv(colour)
+    if sat < .45:
+        return "slate"
+    return min(ACCENTS, key=lambda n: abs((hsv(ACCENTS[n])[0] - hue + 180) % 360 - 180))
+
+
+class Look:
+    """One of the two looks, light or dark, ready to hand to an app."""
+
+    def __init__(self, colours, light):
+        c = {k: v["hex"] for k, v in colours.items() if isinstance(v, dict)}
+        self.light = light
+        self.text, self.dim = c["text"], c["dim"]
+        self.accent, self.accent_text = c["accent"], c["accentText"]
+        self.hue = colours.get("h", 250)
+        self.solid, self.pane, self.shell = c["solid"], c["pane"], c["shell"]
+        self.window = self.solid
+        self.view = self.pane
+        self.card = self.pane if light else mix(self.window, self.text, .06)
+        self.button = mix(self.window, self.text, .09)
+        self.line = mix(self.window, self.text, .14)
+        self.select = mix(self.view, self.accent, .22 if light else .38)
+
+    def terminal(self):
+        """The 16 terminal colours. Blue is the accent."""
+        bg, end = self.view, "#000000" if self.light else "#ffffff"
+        normal, bright = (.50, .44) if self.light else (.75, .83)
+
+        def colour(base):
+            return readable(mix(base, oklch(.6, .1, self.hue), .08), bg, end)
+
+        def row(light):
+            red, green, yellow, magenta, cyan = (oklch(light, c, h) for c, h in
+                                                 ((.15, 25), (.12, 148), (.11, 80), (.13, 325), (.09, 205)))
+            blue = mix(self.accent, end, 0 if light == normal else .2)
+            return [colour(red), colour(green), colour(yellow), readable(blue, bg, end),
+                    colour(magenta), colour(cyan)]
+
+        if self.light:
+            black, white = self.text, mix(bg, self.text, .28)
+            grey, brightest = self.dim, mix(bg, self.text, .14)
+        else:
+            black, white = mix(bg, self.text, .12), mix(self.text, bg, .1)
+            grey, brightest = self.dim, self.text
+        return [black, *row(normal), white, grey, *row(bright), brightest]
+
+
+# --- what each app reads
+
+def gtk4_block(k):
+    bars = {"window": (k.window, k.text), "view": (k.view, k.text), "headerbar": (k.shell, k.text),
+            "sidebar": (k.shell, k.text), "secondary-sidebar": (mix(k.shell, k.window, .5), k.text),
+            "card": (k.card, k.text), "popover": (k.solid, k.text), "dialog": (k.solid, k.text),
+            "thumbnail": (k.card, k.text), "overview": (k.shell, k.text)}
+    out = []
+    for name, (bg, fg) in bars.items():
+        out += [f"--{name}-bg-color: {bg};", f"--{name}-fg-color: {fg};"]
+    out += [f"--headerbar-backdrop-color: {k.window};",
+            f"--sidebar-backdrop-color: {mix(k.shell, k.window, .5)};",
+            f"--secondary-sidebar-backdrop-color: {mix(k.shell, k.window, .7)};",
+            f"--accent-bg-color: {k.accent};", "--accent-fg-color: #ffffff;",
+            f"--accent-color: {k.accent_text};"]
+    return "".join(f"    {line}\n" for line in out)
+
+
+def gtk4(looks):
+    text = f"/* {MARK}. Changes here are lost. */\n"
+    for name, k in looks.items():
+        text += f"@media (prefers-color-scheme: {name}) {{\n  :root {{\n{gtk4_block(k)}  }}\n}}\n"
+    return text
+
+
+def gtk3(k):
+    names = {}
+    for name, bg in (("window", k.window), ("view", k.view), ("headerbar", k.shell), ("sidebar", k.shell),
+                     ("card", k.card), ("popover", k.solid), ("dialog", k.solid)):
+        names[f"{name}_bg_color"] = bg
+        names[f"{name}_fg_color"] = k.text
+    names.update(headerbar_backdrop_color=k.window, sidebar_backdrop_color=mix(k.shell, k.window, .5),
+                 accent_bg_color=k.accent, accent_fg_color="#ffffff", accent_color=k.accent_text)
+    for prefix in ("theme_", "theme_unfocused_"):
+        names.update({prefix + "bg_color": k.window, prefix + "fg_color": k.text,
+                      prefix + "base_color": k.view, prefix + "text_color": k.text,
+                      prefix + "selected_bg_color": k.accent, prefix + "selected_fg_color": "#ffffff"})
+    return f"/* {MARK}. Changes here are lost. */\n" + "".join(
+        f"@define-color {n} {v};\n" for n, v in names.items())
+
+
+def qt_colors(k):
+    def roles(text, button_text, highlight):
+        c = [text, k.button, mix(k.button, "#ffffff", .2), mix(k.button, "#ffffff", .1),
+             mix(k.button, "#000000", .4), mix(k.button, "#000000", .2), text, "#ffffff", button_text,
+             k.view, k.window, "#000000", highlight, "#ffffff", k.accent_text, k.accent_text,
+             mix(k.view, k.text, .04), k.view, k.solid, k.text, k.dim, highlight]
+        return ", ".join("#ff" + x[1:] for x in c)
+    faded = mix(k.window, k.text, .4)
+    normal = roles(k.text, k.text, k.accent)
+    return (f"# {MARK}. Changes here are lost.\n[ColorScheme]\nactive_colors={normal}\n"
+            f"disabled_colors={roles(faded, faded, k.line)}\ninactive_colors={normal}\n")
+
+
+def qt_conf():
+    return (f"# {MARK}. Change anything in qt6ct and the file becomes yours.\n[Appearance]\n"
+            f"color_scheme_path={QT_COLORS}\ncustom_palette=true\nicon_theme=Adwaita\n"
+            "standard_dialogs=default\nstyle=Fusion\n")
+
+
+def ptyxis(looks):
+    text = f"# {MARK}. Changes here are lost.\n[Palette]\nName=ZenOs\n"
+    for section, k in (("Light", looks["light"]), ("Dark", looks["dark"])):
+        text += (f"\n[{section}]\nForeground={k.text}\nBackground={k.view}\nCursor={k.text}\n"
+                 f"TitlebarBackground={k.shell}\nTitlebarForeground={k.text}\n")
+        text += "".join(f"Color{i}={c}\n" for i, c in enumerate(k.terminal()))
+    return text
+
+
+def kitty(k):
+    text = (f"# {MARK}. Changes here are lost.\nforeground {k.text}\nbackground {k.view}\n"
+            f"cursor {k.text}\ncursor_text_color {k.view}\nselection_foreground {k.text}\n"
+            f"selection_background {k.select}\nurl_color {k.accent_text}\n")
+    return text + "".join(f"color{i} {c}\n" for i, c in enumerate(k.terminal()))
+
+
+def foot(looks, now):
+    text = f"# {MARK}. Changes here are lost.\ninitial-color-theme={now}\n"
+    for name, k in looks.items():
+        t = [c[1:] for c in k.terminal()]
+        text += (f"\n[colors-{name}]\nforeground={k.text[1:]}\nbackground={k.view[1:]}\n"
+                 f"selection-foreground={k.text[1:]}\nselection-background={k.select[1:]}\n")
+        text += "".join(f"regular{i}={t[i]}\nbright{i}={t[i + 8]}\n" for i in range(8))
+    return text
+
+
+def ghostty(k):
+    text = (f"# {MARK}. Changes here are lost.\nforeground = {k.text}\nbackground = {k.view}\n"
+            f"cursor-color = {k.text}\nselection-foreground = {k.text}\nselection-background = {k.select}\n")
+    return text + "".join(f"palette = {i}={c}\n" for i, c in enumerate(k.terminal()))
+
+
+# --- settings shared through gsettings
+
+def gsettings(*args):
+    try:
+        done = subprocess.run(["gsettings", *args], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+class Settings:
+    """Sets keys, and remembers what they were before the first change."""
+
+    def __init__(self):
+        self.path = STATE / "theme-before.json"
+        try:
+            self.before = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            self.before = []
+
+    def get(self, schema, key):
+        value = gsettings("get", schema, key)
+        return None if value is None else value.strip("'")
+
+    def set(self, schema, key, value):
+        old = gsettings("get", schema, key)
+        if old is None or old.strip("'") == value:
+            return
+        entry = next((e for e in self.before if e[:2] == [schema, key]), None)
+        if entry:
+            entry[3] = value
+        else:
+            self.before.append([schema, key, old, value])
+        write(self.path, json.dumps(self.before))
+        gsettings("set", schema, key, value)
+
+    def restore(self):
+        for schema, key, old, ours in self.before:
+            if self.get(schema, key) == ours:  # not changed by you since
+                gsettings("set", schema, key, old)
+        self.path.unlink(missing_ok=True)
+
+
+def theme_installed(name):
+    dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    places = [HOME / ".themes", DATA / "themes", *(Path(d, "themes") for d in dirs.split(":"))]
+    return any((p / name / "gtk-3.0").is_dir() for p in places)
+
+
+def ptyxis_select(settings):
+    current = settings.get(PTYXIS, "default-profile-uuid")
+    if current is None:
+        return
+    if not current:  # Ptyxis has not run yet: make the profile it would make
+        current = uuid.uuid4().hex
+        if gsettings("get", PTYXIS, "profile-uuids") not in ("@as []", "[]"):
+            return
+        settings.set(PTYXIS, "profile-uuids", f"['{current}']")
+        settings.set(PTYXIS, "default-profile-uuid", current)
+    profile = f"{PTYXIS}.Profile:/org/gnome/Ptyxis/Profiles/{current}/"
+    if settings.get(profile, "palette") == "gnome":  # the stock one, so nothing you chose
+        settings.set(profile, "palette", "zen")
+        # Fedora keeps Ptyxis dark. Let it follow the look.
+        settings.set(PTYXIS, "interface-style", "system")
+
+
+# ---
+
+def has(program):
+    return shutil.which(program) is not None or (CONFIG / program).is_dir()
+
+
+def apply():
+    try:
+        data = json.loads((STATE / "look.json").read_text())
+        looks = {n: Look(data["colors"][n], n == "light") for n in ("light", "dark")}
+        now = "light" if data["light"] else "dark"
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"zen theme: look.json could not be read ({e})", file=sys.stderr)
+        return 1
+    k = looks[now]
+    settings = Settings()
+
+    def gtk_files():
+        for path, text in ((GTK4_CSS, gtk4(looks)), (GTK3_CSS, gtk3(k))):
+            if mine(path):
+                write(path, text)
+                include(path.with_name("gtk.css"))
+
+    def desktop():
+        settings.set(INTERFACE, "color-scheme", f"prefer-{now}")
+        settings.set(INTERFACE, "accent-color", accent_name(k.accent))
+        theme = "adw-gtk3" if k.light else "adw-gtk3-dark"
+        if theme_installed(theme):
+            settings.set(INTERFACE, "gtk-theme", theme)
+
+    def qt():
+        # qt6ct only looks again when something in its own folder changes.
+        if own(QT_COLORS, qt_colors(k)):
+            own(QT_CONF, qt_conf(), force=True)
+        else:
+            own(QT_CONF, qt_conf())
+
+    def terminals():
+        if shutil.which("ptyxis"):
+            own(PALETTE, ptyxis(looks))
+            if mine(PALETTE):
+                ptyxis_select(settings)
+        if has("kitty") and mine(KITTY):
+            changed = write(KITTY, kitty(k))
+            include(CONFIG / "kitty/kitty.conf")
+            if changed:
+                subprocess.run(["pkill", "-USR1", "-u", str(os.getuid()), "-x", "kitty"],
+                               capture_output=True, timeout=3)
+        if has("foot") and mine(FOOT):
+            write(FOOT, foot(looks, now))
+            include(CONFIG / "foot/foot.ini")
+        if has("ghostty") and mine(GHOSTTY):
+            write(GHOSTTY, ghostty(k))
+            include(CONFIG / "ghostty/config")
+
+    failed = 0
+    for step in (gtk_files, desktop, qt, terminals):
+        try:
+            step()
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"zen theme: {e}", file=sys.stderr)
+            failed = 1
+    return failed
+
+
+def remove():
+    for path, line in INCLUDES.items():
+        text = read(path)
+        if text is None or TAG not in text:
+            continue
+        text = text.replace(line, "")
+        if text.strip():
+            write(path, text)
+        else:
+            path.unlink()
+    Settings().restore()
+    for path in OURS:
+        if os.path.lexists(path) and mine(path):
+            path.unlink()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--remove"]:
+        remove()
+    else:
+        sys.exit(apply())

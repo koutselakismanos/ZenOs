@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# zen update | back | version
+# zen update | back | version | theme (files and clips are for the shell)
 set -euo pipefail
 
 REPO="$(cd -P "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
@@ -8,16 +8,30 @@ in_repo() { git -C "$REPO" "$@"; }
 name() { in_repo log -1 --format='%h, %cd: %s' --date=format:'%d %b %H:%M' "$1"; }
 stop() { echo "$*" >&2; exit 1; }
 
-# Uses the files that are now in place.
+# Uses the files that are now in place. $1 is the version that was in use until now.
+# Leaves the name of a step that did not work in $failed, and only records the version when all did.
 apply() {
     local from=$1
+    failed=""
     # The installer also makes new links, so run all of it when it changed.
-    if ! in_repo diff --quiet "$from" HEAD -- install.sh; then "$REPO/install.sh"; fi
-    if hyprctl version >/dev/null 2>&1; then
-        hyprctl reload >/dev/null
-        qs -c desk kill >/dev/null 2>&1 || true
-        hyprctl dispatch 'hl.dsp.exec_cmd("qs -c desk")' >/dev/null
+    if ! in_repo diff --quiet "$from" HEAD -- install.sh && ! "$REPO/install.sh"; then
+        failed="the installer (./install.sh)"
+        "$REPO/install.sh" --links-only || true   # what needs no password
     fi
+    [ ! -x "$REPO/bin/zen-theme" ] || "$REPO/bin/zen-theme" || true
+    if hyprctl version >/dev/null 2>&1; then
+        hyprctl reload >/dev/null || failed=${failed:-reloading Hyprland}
+        qs -c desk kill >/dev/null 2>&1 || true
+        hyprctl dispatch 'hl.dsp.exec_cmd("qs -c desk")' >/dev/null || failed=${failed:-starting the desktop again}
+    fi
+    [ -n "$failed" ] || in_repo rev-parse HEAD > "$STATE/applied"
+}
+
+# The version in use. Until one is recorded, it is the one that is checked out.
+applied() {
+    mkdir -p "$STATE"
+    [ -s "$STATE/applied" ] || in_repo rev-parse HEAD > "$STATE/applied"
+    in_repo rev-parse --quiet --verify "$(cat "$STATE/applied")^{commit}" || in_repo rev-parse HEAD
 }
 
 clean() {
@@ -30,27 +44,37 @@ case "${1:-}" in
 update)
     clean
     old=$(in_repo rev-parse HEAD)
+    from=$(applied)
     in_repo fetch --quiet origin main
-    new=$(in_repo rev-parse origin/main)
-    if [ "$old" = "$new" ]; then echo "You have the newest version ($(name HEAD))."; exit 0; fi
-    in_repo switch --quiet main
-    in_repo merge --quiet --ff-only origin/main
-    mkdir -p "$STATE"; echo "$old" > "$STATE/previous"
-    echo "New in this version:"; in_repo log --format='  %s' "$old..HEAD"
-    apply "$old"
+    if [ "$old" != "$(in_repo rev-parse origin/main)" ]; then
+        in_repo switch --quiet main
+        in_repo merge --quiet --ff-only origin/main
+    fi
+    now=$(in_repo rev-parse HEAD)
+    if [ "$now" = "$old" ] && [ "$now" = "$from" ]; then echo "You have the newest version ($(name HEAD))."; exit 0; fi
+    [ "$from" != "$now" ] || from=$old
+    echo "$from" > "$STATE/previous"
+    echo "New in this version:"; in_repo log --format='  %s' "$from..HEAD"
+    apply "$from"
+    [ -z "$failed" ] || stop "The new version is in place, but $failed did not work. \`zen update\` tries it again."
     echo "Updated. To return to the version before: zen back"
     ;;
 back)
     clean
     [ -s "$STATE/previous" ] || stop "There is no earlier version to return to."
-    old=$(in_repo rev-parse HEAD)
+    old=$(applied)
     in_repo switch --quiet --detach "$(cat "$STATE/previous")"
     rm "$STATE/previous"
     apply "$old"
+    [ -z "$failed" ] || stop "The earlier version is in place, but $failed did not work. \`zen update\` brings the newest version again."
     echo "Back to $(name HEAD). zen update brings the newest version again."
     ;;
+theme) exec "$REPO/bin/zen-theme" "${@:2}" ;;
+files) exec "$REPO/bin/zen-files" "${@:2}" ;;   # used by the dock
+clips) exec "$REPO/bin/zen-clips" "${@:2}" ;;   # used by the clipboard
 version) name HEAD ;;
 *) echo "zen update    get the newest ZenOs and use it
 zen back      return to the version before the last update
-zen version   show which version this is" ;;
+zen version   show which version this is
+zen theme     give other apps the colours of the desktop again" ;;
 esac

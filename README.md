@@ -11,7 +11,7 @@ On Fedora 44 or 45, as your normal user:
     ./install.sh --dry-run    # see what it would do
     ./install.sh
 
-It installs packages (some from community COPR repositories, and dnf asks before going ahead) and links the two config folders into `~/.config`. Anything already there is renamed to `<name>.backup-<date>-<time>`.
+It installs packages (some from community COPR repositories, and dnf asks before going ahead), including F3D for CAD and 3D files, and links the two config folders into `~/.config`. Anything already there is renamed to `<name>.backup-<date>-<time>`.
 
 Then log out, open the gear menu on the login screen and choose Hyprland. GNOME stays in the same menu as your way back. To leave Hyprland, open the launcher and choose Log out.
 
@@ -81,4 +81,6 @@ Start with `config/hypr/prefs.lua`: the Mod key, terminal, file manager, browser
 - Who needs you
 - Recent downloads and trash
 - Hot corners
+- Lock screen
+- Quick Look (Space on a file shows a preview)
 - Own title bars

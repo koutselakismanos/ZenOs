@@ -9,7 +9,7 @@ Item {
     property bool heading
     property bool selected
     property bool armed
-    signal hovered()
+    signal hovered(point at)
     signal chosen()
 
     height: (heading ? 30 : 0) + 46
@@ -73,8 +73,7 @@ Item {
         MouseArea {
             anchors.fill: parent
             hoverEnabled: true
-            // Only movement selects, so a resting pointer does not steal the selection.
-            onPositionChanged: root.hovered()
+            onPositionChanged: mouse => root.hovered(mapToItem(null, mouse.x, mouse.y))
             onClicked: root.chosen()
         }
     }

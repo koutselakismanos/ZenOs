@@ -8,13 +8,20 @@ FocusScope {
     property int index: 0
     // The title of the row waiting for a second Enter.
     property string armed: ""
-    readonly property var rows: sources.rows(input.text)
+    readonly property var rows: window.sources.rows(input.text)
 
     onRowsChanged: if (index >= rows.length) index = Math.max(0, rows.length - 1)
     onIndexChanged: { armed = ""; if (index === 0) list.positionViewAtBeginning(); else list.positionViewAtIndex(index, ListView.Contain) }
 
     function type(text) { input.text = text; input.forceActiveFocus() }
     function move(step) { if (rows.length) index = (index + step + rows.length) % rows.length }
+    // Only real movement selects. Rows appearing or scrolling under a resting pointer report a position too.
+    property var pointer: null
+    function point(i, at) {
+        if (pointer && Math.abs(at.x - pointer.x) + Math.abs(at.y - pointer.y) < 3) return;
+        if (pointer) index = i;
+        pointer = at;
+    }
     function run(i) {
         const row = rows[i];
         if (!row) return;
@@ -26,8 +33,6 @@ FocusScope {
     }
 
     Component.onCompleted: { input.forceActiveFocus(); appear.start() }
-
-    Sources { id: sources }
 
     Rectangle { anchors.fill: parent; color: Theme.shade }
     MouseArea { anchors.fill: parent; onClicked: Desk.dismiss() }
@@ -98,7 +103,7 @@ FocusScope {
                 heading: index === 0 || root.rows[index - 1]?.group !== modelData.group
                 selected: index === root.index
                 armed: selected && root.armed === modelData.title
-                onHovered: root.index = index
+                onHovered: at => root.point(index, at)
                 onChosen: root.run(index)
             }
             Label {

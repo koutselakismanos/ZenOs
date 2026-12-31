@@ -23,6 +23,9 @@ PanelWindow {
     function leave(action, delay) { after.action = action; after.interval = delay; Desk.dismiss(); after.restart() }
     Timer { id: after; property var action; onTriggered: action() }
 
+    // Lives here, not in the Finder: a chosen action runs after the Finder is gone.
+    readonly property Sources sources: Sources {}
+
     Loader {
         anchors.fill: parent
         active: win.open

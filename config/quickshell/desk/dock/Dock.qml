@@ -66,7 +66,7 @@ PanelWindow {
         height: 4
         radius: 2
         color: Qt.rgba(1, 1, 1, .4)
-        visible: dock.slide < 1
+        visible: dock.slide < 1 && !Desk.pane
         opacity: 1 - dock.slide
     }
 

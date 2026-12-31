@@ -23,7 +23,8 @@ Singleton {
     // Same order as the letters in config/hypr/keys.lua.
     readonly property var letters: ["A", "S", "G", "H", "L", "W", "R", "U"]
 
-    readonly property string monitorName: Hyprland.focusedMonitor?.name ?? ""
+    // Right after login Hyprland may not have said which monitor is focused, so use the first until it does.
+    readonly property string monitorName: Hyprland.focusedMonitor?.name || Quickshell.screens[0]?.name || ""
     readonly property int current: Hyprland.focusedWorkspace?.id ?? 1
     readonly property var toplevels: Hyprland.toplevels.values
     readonly property var focused: Hyprland.activeToplevel
@@ -103,6 +104,7 @@ Singleton {
     // Sizes settle after Hyprland's own animation starts, so ask a moment later.
     Timer { id: refresh; interval: 60; onTriggered: { Hyprland.refreshToplevels(); Hyprland.refreshMonitors() } }
     Component.onCompleted: { Hyprland.refreshToplevels(); Hyprland.refreshMonitors() }
+    Timer { interval: 1000; repeat: true; running: !Hyprland.focusedMonitor; onTriggered: Hyprland.refreshMonitors() }
 
     FileView {
         id: store
@@ -117,7 +119,7 @@ Singleton {
         target: "desk"
         function run(cmd: string): void { root.run(cmd) }
         function state(): string {
-            return JSON.stringify({ pane: root.pane, view: root.view, hints: root.hints, current: root.current, count: root.count, titles: root.titles, focused: root.appId(root.focused), windows: root.toplevels.map(t => ({ app: root.appId(t), ws: t.workspace?.id ?? 0, title: t.title })) });
+            return JSON.stringify({ monitor: root.monitorName, pane: root.pane, view: root.view, hints: root.hints, current: root.current, count: root.count, titles: root.titles, focused: root.appId(root.focused), windows: root.toplevels.map(t => ({ app: root.appId(t), ws: t.workspace?.id ?? 0, title: t.title })) });
         }
         function title(n: int, text: string): void { root.setTitle(n, text) }
     }

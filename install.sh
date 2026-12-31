@@ -46,6 +46,8 @@ install_packages() {
     # Fedora's own quickshell is an older snapshot.
     if ! at_least qs 0.3; then copr errornointernet/quickshell; fi
 
+    # Views STEP, IGES, STL, 3MF and other 3D files, and draws their thumbnails.
+    pkgs+=(f3d)
     if ! { have ghostty || have ptyxis || have foot || have kitty; }; then pkgs+=(foot); fi
     run sudo dnf install "${pkgs[@]}"
     # "install" leaves an older quickshell in place, so upgrade it.

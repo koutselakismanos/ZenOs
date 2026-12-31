@@ -30,7 +30,7 @@ Rectangle {
         y: 105
         width: parent.width - 16
         horizontalAlignment: Text.AlignHCenter
-        text: n <= 0 ? "Scratchpad" : Desk.title(n) ? n + " " + Desk.title(n) : "Workspace " + n
+        text: root.toplevel.workspace?.name === "desktop" ? "On the desktop" : n <= 0 ? "Scratchpad" : Desk.title(n) ? n + " " + Desk.title(n) : "Workspace " + n
         quiet: true
         font.pixelSize: 14
     }

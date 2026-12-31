@@ -35,9 +35,10 @@ Item {
         Label {
             x: -3
             text: Qt.formatTime(clock.date, "HH:mm")
-            font.pixelSize: 66
-            font.letterSpacing: -2
-            weight: 250
+            font.pixelSize: 68
+            font.letterSpacing: -1
+            font.features: ({ tnum: 1 })
+            weight: 200
         }
         Label { text: Qt.formatDate(clock.date, "dddd d MMMM"); quiet: true; font.pixelSize: 16 }
         Calendar { today: clock.date; width: parent.width }
@@ -92,5 +93,6 @@ Item {
             onClicked: root.bluetooth.enabled = !root.bluetooth.enabled
         }
         Volume { visible: !!root.sink?.audio; audio: root.sink?.audio ?? null; width: parent.width }
+        LookRow { width: parent.width }
     }
 }

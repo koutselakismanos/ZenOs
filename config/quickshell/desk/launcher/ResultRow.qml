@@ -1,5 +1,6 @@
 import QtQuick
 import qs.core
+import qs.bar
 import qs.hints
 
 // One result, with the group's name above the first of its group.
@@ -40,12 +41,13 @@ Item {
 
             Rectangle {
                 anchors.fill: parent
-                visible: root.row.image === undefined
+                visible: root.row.image === undefined && !root.row.wall
                 radius: 9
                 color: Theme.line
                 Label { anchors.centerIn: parent; visible: !!root.row.number; text: root.row.number ?? ""; weight: 700; font.pixelSize: 16 }
                 Glyph { anchors.centerIn: parent; visible: !!root.row.icon; path: root.row.icon ?? ""; size: 19 }
             }
+            Swatch { visible: !!root.row.wall; wall: root.row.wall ?? "aegean" }
             AppIcon { visible: root.row.image !== undefined; source: root.row.image ?? "" }
         }
         Label {

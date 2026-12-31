@@ -39,7 +39,7 @@ Item {
             id: copy
             anchors.fill: parent
             captureSource: view.toplevel.wayland
-            live: false //TESTONLY
+            live: false   // one picture when it opens keeps it light
         }
     }
 

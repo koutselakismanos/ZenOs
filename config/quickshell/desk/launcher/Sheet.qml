@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import qs.core
+import qs.bar
 
 // The floating surface of the launcher and the switcher.
 Item {
@@ -12,7 +13,7 @@ Item {
         blur: 40
         offset.y: 16
         spread: -4
-        color: Qt.rgba(0, 0, 0, .45)
+        color: Theme.shade
     }
     Rectangle {
         anchors.fill: parent
@@ -20,6 +21,7 @@ Item {
         color: Theme.sheet
         border { width: 1; color: Theme.edge }
     }
+    Lip { anchors.fill: parent; radius: 20 }
     // A click on the sheet is not a click beside it.
     MouseArea { anchors.fill: parent }
     Item { id: body; anchors.fill: parent }

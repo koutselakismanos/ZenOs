@@ -9,6 +9,9 @@ import qs.launcher
 import qs.dock
 import qs.hints
 import qs.switcher
+import qs.corners
+import qs.shot
+import qs.clipboard
 
 ShellRoot {
     Variants {
@@ -22,7 +25,11 @@ ShellRoot {
             Hints { screen: scope.modelData }
             Overview { screen: scope.modelData }
             Launcher { screen: scope.modelData }
+            AppWindows { screen: scope.modelData }
             Switcher { screen: scope.modelData }
+            ShotTool { screen: scope.modelData }
+            ClipboardView { screen: scope.modelData }
+            Corners { screen: scope.modelData }
         }
     }
 }

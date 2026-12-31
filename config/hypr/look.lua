@@ -27,10 +27,14 @@ hl.config({
 })
 
 hl.curve("out", { type = "bezier", points = { { 0.2, 0.9 }, { 0.2, 1 } } })
+-- Windows and workspaces settle like springs: a little past, then back.
+hl.curve("window",    { type = "spring", mass = 1, stiffness = 260, damping = 25 })
+hl.curve("workspace", { type = "spring", mass = 1, stiffness = 210, damping = 26 })
 hl.animation({ leaf = "global",     enabled = true, speed = 3, bezier = "out" })
-hl.animation({ leaf = "windowsIn",  enabled = true, speed = 2.5, bezier = "out", style = "popin 96%" })
+hl.animation({ leaf = "windowsIn",  enabled = true, speed = 2.5, spring = "window", style = "popin 96%" })
+hl.animation({ leaf = "windows",    enabled = true, speed = 3, spring = "window" })
 hl.animation({ leaf = "windowsOut", enabled = true, speed = 2, bezier = "out", style = "popin 96%" })
-hl.animation({ leaf = "workspaces", enabled = true, speed = 3, bezier = "out", style = "slidefade 12%" })
+hl.animation({ leaf = "workspaces", enabled = true, speed = 3, spring = "workspace", style = "slidefade 12%" })
 hl.animation({ leaf = "fade",       enabled = true, speed = 2, bezier = "out" })
 -- The shell animates itself.
 hl.animation({ leaf = "layers",     enabled = false })

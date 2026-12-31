@@ -21,6 +21,9 @@ Item {
     readonly property real joint: Math.max(0, Math.min(20, w / 2, h))
     readonly property real round: Math.max(0, Math.min(22, w - joint, h))
 
+    readonly property bool open: w > .5 && h > .5
+    readonly property real jointTop: height - h - joint
+
     function drop() { if (!want && w < .5 && h < .5) shown = "" }
     onWantChanged: {
         if (want) shown = want;
@@ -35,13 +38,13 @@ Item {
         radius: root.round
         blur: 30
         offset: Qt.vector2d(0, 10)
-        color: Qt.rgba(4 / 255, 8 / 255, 18 / 255, .36)
+        color: Theme.shade
     }
 
     Shape {
         x: Theme.barWidth
         y: root.height - root.h - root.joint
-        visible: root.w > .5 && root.h > .5
+        visible: root.open
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
             strokeWidth: -1
@@ -53,6 +56,25 @@ Item {
             PathLine { x: root.w; y: root.joint + root.h }
             PathLine { x: 0; y: root.joint + root.h }
             PathLine { x: 0; y: 0 }
+        }
+        // The same outline again for the hairline, open where it meets the bar and the screen's edge.
+        ShapePath {
+            strokeColor: Theme.edge
+            strokeWidth: 1
+            fillColor: "transparent"
+            startX: -.5; startY: 0
+            PathArc { x: root.joint; y: root.joint + .5; radiusX: root.joint + .5; radiusY: root.joint + .5; direction: PathArc.Counterclockwise }
+            PathLine { x: root.w - root.round; y: root.joint + .5 }
+            PathArc { x: root.w - .5; y: root.joint + root.round; radiusX: root.round - .5; radiusY: root.round - .5 }
+            PathLine { x: root.w - .5; y: root.joint + root.h }
+        }
+        ShapePath {
+            strokeColor: Theme.lip
+            strokeWidth: 1
+            fillColor: "transparent"
+            startX: root.joint; startY: root.joint + 1.5
+            PathLine { x: root.w - root.round; y: root.joint + 1.5 }
+            PathArc { x: root.w - 1.5; y: root.joint + root.round; radiusX: Math.max(0, root.round - 1.5); radiusY: Math.max(0, root.round - 1.5) }
         }
     }
 

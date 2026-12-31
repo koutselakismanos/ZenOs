@@ -49,16 +49,9 @@ Item {
             idle: Theme.fill
             onClicked: Notifs.dnd = !Notifs.dnd
             Label { text: "Do not disturb"; x: 14; anchors.verticalCenter: parent.verticalCenter; weight: 500 }
-            Rectangle {
+            Switch {
                 anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
-                width: 38; height: 22; radius: 11
-                color: Notifs.dnd ? Theme.accent : Theme.edge
-                Rectangle {
-                    y: 2; width: 18; height: 18; radius: 9
-                    color: "white"
-                    x: Notifs.dnd ? 18 : 2
-                    Behavior on x { NumberAnimation { duration: Theme.quick; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
-                }
+                on: Notifs.dnd
             }
         }
     }

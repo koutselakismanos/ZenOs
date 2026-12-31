@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.core
+import qs.bar
 
 // What the keys do, shown while Mod is held. Takes no input at all.
 PanelWindow {
@@ -49,6 +50,7 @@ PanelWindow {
                 radius: 16
                 color: Theme.sheet
                 border { width: 1; color: Theme.edge }
+                Lip { anchors.fill: parent; radius: parent.radius }
                 Grid {
                     id: keys
                     anchors.centerIn: parent

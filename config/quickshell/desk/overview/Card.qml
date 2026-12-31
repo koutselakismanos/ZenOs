@@ -45,7 +45,7 @@ Item {
             Label {
                 id: number
                 text: cell.ws
-                color: Qt.rgba(1, 1, 1, .62)
+                color: Qt.rgba(1, 1, 1, .8)
                 font.pixelSize: 17
                 weight: 500
                 height: 26
@@ -57,7 +57,7 @@ Item {
                     id: placeholder
                     visible: !input.text && !input.activeFocus
                     text: "Give it a title"
-                    color: Qt.rgba(1, 1, 1, .62)
+                    color: Qt.rgba(1, 1, 1, .8)
                     font.pixelSize: 17
                     weight: 500
                     height: parent.height

@@ -1,5 +1,6 @@
 import QtQuick
 import qs.core
+import qs.bar
 
 // The letter that focuses a window, and what else Mod does to the focused one.
 Item {
@@ -15,6 +16,7 @@ Item {
         radius: 16
         color: root.current ? Theme.accent : Theme.shell
         border { width: 1; color: Theme.edge }
+        Lip { anchors.fill: parent; radius: parent.radius }
         Label { anchors.centerIn: parent; text: root.letter; color: root.current ? "white" : Theme.text; font.pixelSize: 26; weight: 600 }
     }
     Rectangle {
@@ -25,6 +27,7 @@ Item {
         radius: 12
         color: Theme.shell
         border { width: 1; color: Theme.edge }
+        Lip { anchors.fill: parent; radius: parent.radius }
         Row {
             id: actions
             anchors.centerIn: parent

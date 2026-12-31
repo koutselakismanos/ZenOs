@@ -19,4 +19,6 @@ end
 -- Apps must not maximize themselves out of the layout.
 hl.window_rule({ name = "no-self-maximize", match = { class = ".*" }, suppress_event = "maximize" })
 
-hl.layer_rule({ name = "shell-blur", match = { namespace = "^desk-(launcher|switcher)$" }, blur = true, ignore_alpha = 0.6 })
+-- Blur behind the shell's glass. ignore_alpha leaves out pixels no more solid than this: clear areas, and the
+-- dimming and soft shadows (Theme.shade, .4 at most, .64 where two overlap), while the thinnest glass is .72.
+hl.layer_rule({ name = "shell-blur", match = { namespace = "^desk-(bar|dock|launcher|switcher|hints|shot|clipboard)$" }, blur = true, ignore_alpha = 0.66 })

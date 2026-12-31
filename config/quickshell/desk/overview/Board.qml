@@ -60,10 +60,10 @@ FocusScope {
         x: -Theme.barWidth
         width: grid.screen.width
         height: grid.screen.height
-        source: Quickshell.shellPath(Theme.light ? "assets/wall-day.jpg" : "assets/wall-dusk.jpg")
+        source: Quickshell.shellPath("assets/wall-" + Theme.wall + ".jpg")
         fillMode: Image.PreserveAspectCrop
     }
-    Rectangle { anchors.fill: parent; color: Qt.rgba(8 / 255, 11 / 255, 17 / 255, .52) }
+    Rectangle { anchors.fill: parent; color: Theme.oklch(.14, .03, Theme.p.h, .6) }
     MouseArea { anchors.fill: parent; onClicked: grid.forceActiveFocus() }
 
     Item {

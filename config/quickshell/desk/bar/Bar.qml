@@ -47,6 +47,10 @@ PanelWindow {
         height: parent.height
         color: Theme.shell
 
+        // Hairline and lit top edge. The line stops where a panel joins the bar.
+        Rectangle { x: parent.width - 1; width: 1; height: slab.open ? slab.jointTop : parent.height; color: Theme.edge }
+        Rectangle { width: parent.width - 1; height: 1; color: Theme.lip }
+
         Workspaces {
             bar: win
             anchors { top: parent.top; topMargin: 6; horizontalCenter: parent.horizontalCenter }
@@ -70,7 +74,7 @@ PanelWindow {
                 tip: "Screenshot"
                 shortcut: Desk.mod + " Shift S"
                 cap: "Shift S"
-                onClicked: { Desk.dismiss(); Desk.screenshot("area") }
+                onClicked: Desk.takeShot()
                 Glyph { anchors.centerIn: parent; path: Icons.shot; color: parent.hovered ? Theme.text : Theme.dim }
             }
             BarButton {
@@ -148,6 +152,7 @@ PanelWindow {
         radius: 11
         color: Theme.shell
         border { width: 1; color: Theme.edge }
+        Lip { anchors.fill: parent; radius: parent.radius }
         Column {
             id: words
             anchors.centerIn: parent

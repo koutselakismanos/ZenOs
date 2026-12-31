@@ -13,6 +13,7 @@ Singleton {
     readonly property string bluetooth: "M7 8l10 8-5 4V4l5 4L7 16"
     readonly property string sound: "M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"
     readonly property string mute: "M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5"
+    readonly property string clip: "M8.500 5H6v16h12V5h-2.500M9 3h6v4H9zM9 12h6M9 16h4"
     readonly property string close: "M6 6l12 12M18 6L6 18"
     readonly property string app: "M6 3h9l4 4v14H6zM9 12h7"
     readonly property string play: "M8 5l11 7-11 7z"

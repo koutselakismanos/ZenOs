@@ -15,7 +15,7 @@ Tap {
     idle: on ? Theme.accent : Theme.fill
     over: !available ? Theme.fill : on ? Qt.lighter(Theme.accent, 1.1) : Theme.hover
     enabled: available
-    opacity: available ? 1 : .6
+    opacity: available ? 1 : .8
 
     Glyph { x: 16; anchors.verticalCenter: parent.verticalCenter; path: root.icon; color: root.ink; size: 20 }
     Column {
@@ -23,6 +23,6 @@ Tap {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width - x - 10
         Label { width: parent.width; text: root.name; color: root.ink; weight: 500 }
-        Label { width: parent.width; visible: text !== ""; text: root.detail; color: root.ink; opacity: .75; font.pixelSize: 13 }
+        Label { width: parent.width; visible: text !== ""; text: root.detail; color: root.ink; opacity: .85; font.pixelSize: 13 }
     }
 }

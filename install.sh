@@ -32,19 +32,23 @@ at_least() {
 install_packages() {
     local pkgs=(quickshell xdg-desktop-portal-hyprland hyprpolkitagent grim slurp wl-clipboard
         libnotify brightnessctl playerctl wireplumber)
+    local need_quickshell=1
     if ! have Hyprland; then
         pkgs=(hyprland "${pkgs[@]}")
         if [ "$dry" = 1 ]; then
             copr lionheartp/Hyprland
+            need_quickshell=0
             echo "would use COPR sdegler/hyprland instead if hyprland is not available from that one"
         elif ! { copr lionheartp/Hyprland && available hyprland; }; then
             echo "hyprland is not available from lionheartp/Hyprland, trying sdegler/hyprland."
             run sudo dnf copr disable lionheartp/Hyprland || true
             copr sdegler/hyprland
+        else
+            need_quickshell=0
         fi
     fi
-    # Fedora's own quickshell is an older snapshot.
-    if ! at_least qs 0.3; then copr errornointernet/quickshell; fi
+    # Fedora's own quickshell is an older snapshot. lionheartp/Hyprland has a new one too.
+    if ! at_least qs 0.3 && [ "$need_quickshell" = 1 ]; then copr errornointernet/quickshell; fi
 
     # Views STEP, IGES, STL, 3MF and other 3D files, and draws their thumbnails.
     pkgs+=(f3d)

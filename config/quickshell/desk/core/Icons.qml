@@ -18,4 +18,7 @@ Singleton {
     readonly property string play: "M8 5l11 7-11 7z"
     readonly property string pause: "M8.500 5v14M15.500 5v14"
     readonly property string next: "M6 5l9 7-9 7zM18 5v14"
+    readonly property string left: "M14.500 6l-6 6 6 6"
+    readonly property string right: "M9.500 6l6 6-6 6"
+    readonly property string battery: "M5 8h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM22 11v2"
 }

@@ -18,4 +18,13 @@ Singleton {
     readonly property string play: "M8 5l11 7-11 7z"
     readonly property string pause: "M8.500 5v14M15.500 5v14"
     readonly property string next: "M6 5l9 7-9 7zM18 5v14"
+    readonly property string sun: "M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600l1.500 1.500M16.900 16.900l1.500 1.500M5.600 18.400l1.500-1.500M16.900 7.100l1.500-1.500"
+    readonly property string moon: "M19 14.500A8 8 0 0 1 9.500 5a8 8 0 1 0 9.500 9.500z"
+    readonly property string calendar: "M4 6h16v14H4zM4 10.500h16M8.500 3.500V7M15.500 3.500V7"
+    readonly property string pencil: "M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19zM14 6.500l3.500 3.500"
+    readonly property string lock: "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"
+    readonly property string logout: "M10 4H5v16h5M14 8l4 4-4 4M18 12H9.500"
+    readonly property string restart: "M19 12a7 7 0 1 1-2.100-5M17.500 3.500v4h-4"
+    readonly property string power: "M12 3v8M7.500 6a8 8 0 1 0 9 0"
+    readonly property string equals: "M6 9h12M6 15h12"
 }

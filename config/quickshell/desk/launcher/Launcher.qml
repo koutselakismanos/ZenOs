@@ -5,7 +5,28 @@ import qs.core
 
 PanelWindow {
     id: win
+    // Read once: showing a window re-announces its screen, which would loop the binding.
+    property string monitor
+    Component.onCompleted: { monitor = screen.name; console.log("DEBUG", monitor, Desk.monitorName) }
+    readonly property bool open: Desk.view === "launcher" && monitor === Desk.monitorName
+
     WlrLayershell.namespace: "desk-launcher"
-    visible: false
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    exclusionMode: ExclusionMode.Ignore
+    anchors { top: true; bottom: true; left: true; right: true }
+    margins.left: Theme.barWidth
+    visible: open
     color: "transparent"
+
+    // Focus only sticks once this window is gone, so the chosen action waits a moment.
+    function leave(action, delay) { after.action = action; after.interval = delay; Desk.dismiss(); after.restart() }
+    Timer { id: after; property var action; onTriggered: action() }
+
+    Loader {
+        anchors.fill: parent
+        active: win.open
+        focus: true
+        sourceComponent: Palette { window: win }
+    }
 }

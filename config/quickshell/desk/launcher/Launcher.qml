@@ -7,7 +7,7 @@ PanelWindow {
     id: win
     // Read once: showing a window re-announces its screen, which would loop the binding.
     property string monitor
-    Component.onCompleted: { monitor = screen.name; console.log("DEBUG", monitor, Desk.monitorName) }
+    Component.onCompleted: { monitor = screen.name; }
     readonly property bool open: Desk.view === "launcher" && monitor === Desk.monitorName
 
     WlrLayershell.namespace: "desk-launcher"
@@ -27,6 +27,6 @@ PanelWindow {
         anchors.fill: parent
         active: win.open
         focus: true
-        sourceComponent: Palette { window: win }
+        sourceComponent: Finder { window: win }
     }
 }

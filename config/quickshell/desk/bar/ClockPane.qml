@@ -10,8 +10,7 @@ import qs.core
 // Three columns: time and calendar, music and battery, switches and sound.
 Item {
     id: root
-    readonly property var player: ({ trackTitle: "Late swim", trackArtist: "The Harbour Lights", trackArtUrl: "file:///dots/config/quickshell/desk/assets/wall-dusk.jpg", canTogglePlaying: true, isPlaying: true })
-    readonly property var unused: {
+    readonly property var player: {
         const all = Mpris.players.values.filter(p => p.playbackState !== MprisPlaybackState.Stopped && p.trackTitle);
         return all.find(p => p.isPlaying) ?? all[0] ?? null;
     }

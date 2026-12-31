@@ -3,7 +3,7 @@ import qs.core
 import qs.hints
 
 FocusScope {
-    id: palette
+    id: root
     property var window
     property int index: 0
     // The title of the row waiting for a second Enter.
@@ -20,7 +20,7 @@ FocusScope {
         if (!row) return;
         index = i;
         if (row.confirm && armed !== row.title) armed = row.title;
-        else if (row.stay) row.run(palette);
+        else if (row.stay) row.run(root);
         // A screenshot must not catch the launcher.
         else window.leave(row.run, row.later ? 250 : 50);
     }
@@ -59,14 +59,14 @@ FocusScope {
             font.family: Theme.font
             font.pixelSize: 21
             font.variableAxes: ({ wght: 500 })
-            onTextChanged: { palette.index = 0; palette.armed = ""; list.positionViewAtBeginning() }
+            onTextChanged: { root.index = 0; root.armed = ""; list.positionViewAtBeginning() }
 
             Keys.onPressed: e => {
                 const ctrl = e.modifiers & Qt.ControlModifier;
                 if (e.key === Qt.Key_Escape) Desk.dismiss();
-                else if (e.key === Qt.Key_Down || e.key === Qt.Key_Tab || ctrl && e.key === Qt.Key_N) palette.move(1);
-                else if (e.key === Qt.Key_Up || e.key === Qt.Key_Backtab || ctrl && e.key === Qt.Key_P) palette.move(-1);
-                else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { if (!e.isAutoRepeat) palette.run(palette.index) }
+                else if (e.key === Qt.Key_Down || e.key === Qt.Key_Tab || ctrl && e.key === Qt.Key_N) root.move(1);
+                else if (e.key === Qt.Key_Up || e.key === Qt.Key_Backtab || ctrl && e.key === Qt.Key_P) root.move(-1);
+                else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { if (!e.isAutoRepeat) root.run(root.index) }
                 else return;
                 e.accepted = true;
             }
@@ -86,23 +86,23 @@ FocusScope {
             x: 10
             y: 73
             width: parent.width - 20
-            height: Math.max(46, Math.min(400, palette.height * .48, contentHeight))
+            height: Math.max(46, Math.min(400, root.height * .48, contentHeight))
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            model: palette.rows
+            model: root.rows
             delegate: ResultRow {
                 required property var modelData
                 required property int index
                 width: list.width
                 row: modelData
-                heading: index === 0 || palette.rows[index - 1]?.group !== modelData.group
-                selected: index === palette.index
-                armed: selected && palette.armed === modelData.title
-                onHovered: palette.index = index
-                onChosen: palette.run(index)
+                heading: index === 0 || root.rows[index - 1]?.group !== modelData.group
+                selected: index === root.index
+                armed: selected && root.armed === modelData.title
+                onHovered: root.index = index
+                onChosen: root.run(index)
             }
             Label {
-                visible: !palette.rows.length
+                visible: !root.rows.length
                 x: 12
                 height: 46
                 text: "Nothing found"

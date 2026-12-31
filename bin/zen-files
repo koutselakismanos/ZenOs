@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""zen files recent | trash-list | trash PATH... | restore ID | empty | reveal [PATH]"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from urllib.parse import quote, unquote_to_bytes, urlsplit
+
+HOME = os.path.expanduser("~")
+DATA = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share")
+CACHE = os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache")
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+TRASH = os.path.join(DATA, "Trash")
+IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
+SHOWN = 6
+
+
+def uri(path):
+    # The same escaping as GLib, so the thumbnail names match.
+    return "file://" + quote(os.fsencode(path), safe="/!$&'()*+,;=:@")
+
+
+def downloads():
+    try:
+        with open(os.path.join(CONFIG, "user-dirs.dirs"), errors="surrogateescape") as f:
+            for line in f:
+                m = re.match(r'\s*XDG_DOWNLOAD_DIR="(.*)"\s*$', line)
+                if m:
+                    path = re.sub(r"\\(.)", r"\1", m[1].replace("$HOME", HOME, 1))
+                    # The home folder itself means "no such folder".
+                    if os.path.isabs(path) and os.path.normpath(path) != HOME:
+                        return os.path.normpath(path)
+    except OSError:
+        pass
+    return os.path.join(HOME, "Downloads")
+
+
+def thumb(original, actual, info):
+    name = hashlib.md5(uri(original).encode()).hexdigest() + ".png"
+    for size in ("x-large", "large", "normal"):
+        path = os.path.join(CACHE, "thumbnails", size, name)
+        if os.path.isfile(path):
+            return path
+    if stat.S_ISREG(info.st_mode) and actual.lower().endswith(IMAGES) and info.st_size < 20 * 1024 * 1024:
+        return actual
+    return ""
+
+
+def kind(name, folder):
+    if folder:
+        return "Folder"
+    ext = os.path.splitext(name)[1][1:]
+    return ext.upper()[:4] if ext else "File"
+
+
+def hidden(name):
+    return name.startswith(".") or name.endswith((".part", ".crdownload"))
+
+
+def entry(path, when):
+    info = os.stat(path)
+    folder = stat.S_ISDIR(info.st_mode)
+    name = os.path.basename(path)
+    return {"path": path, "name": name, "size": 0 if folder else info.st_size, "time": int(when),
+            "kind": kind(name, folder), "thumb": thumb(path, path, info)}
+
+
+def stamp(text):
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return 0
+
+
+def recent():
+    found = {}
+
+    def add(path, when):
+        found[path] = max(when, found.get(path, 0))
+
+    folder = downloads()
+    try:
+        with os.scandir(folder) as files:
+            for f in files:
+                if not hidden(f.name):
+                    try:
+                        add(f.path, f.stat().st_mtime)
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    try:
+        for mark in ET.parse(os.path.join(DATA, "recently-used.xbel")).getroot().iter("bookmark"):
+            link = urlsplit(mark.get("href", ""))
+            if link.scheme != "file" or link.netloc not in ("", "localhost"):
+                continue
+            path = os.path.normpath(os.fsdecode(unquote_to_bytes(link.path)))
+            if "\0" not in path and os.path.isfile(path) and not hidden(os.path.basename(path)):
+                add(path, max(stamp(mark.get("modified")), stamp(mark.get("visited"))))
+    except (OSError, ET.ParseError, ValueError):
+        pass
+    out = []
+    for path, when in sorted(found.items(), key=lambda i: -i[1]):
+        try:
+            out.append(entry(path, when))
+        except OSError:
+            continue
+        if len(out) == SHOWN:
+            break
+    return out
+
+
+def valid(name):
+    return name not in ("", ".", "..") and "/" not in name and "\0" not in name
+
+
+def read_info(name):
+    """Where a trashed thing came from and when it was deleted."""
+    with open(os.path.join(TRASH, "info", name + ".trashinfo"), errors="surrogateescape") as f:
+        lines = f.read().split("\n")
+    values = {}
+    group = ""
+    for line in lines:
+        if line.startswith("["):
+            group = line.strip()
+        elif group == "[Trash Info]" and "=" in line:
+            key, value = line.split("=", 1)
+            values.setdefault(key.strip(), value.strip())
+    path = os.fsdecode(unquote_to_bytes(os.fsencode(values["Path"])))
+    # A relative path starts at the folder that holds the trash.
+    path = os.path.normpath(os.path.join(os.path.dirname(TRASH), path))
+    try:
+        when = datetime.fromisoformat(values.get("DeletionDate", "")).timestamp()
+    except ValueError:
+        when = 0
+    return path, when
+
+
+def names(folder):
+    # Never look through a link that stands where a trash folder should be.
+    path = os.path.join(TRASH, folder)
+    if os.path.islink(TRASH) or os.path.islink(path):
+        return []
+    try:
+        return os.listdir(path)
+    except FileNotFoundError:
+        return []
+
+
+def trash_list():
+    inside = names("files")
+    items = []
+    for name in inside:
+        try:
+            original, when = read_info(name)
+            actual = os.path.join(TRASH, "files", name)
+            info = os.lstat(actual)
+        except (OSError, KeyError, ValueError):
+            continue
+        label = os.path.basename(original)
+        items.append({"id": name, "name": label, "from": os.path.dirname(original), "time": int(when),
+                      "kind": kind(label, stat.S_ISDIR(info.st_mode)), "thumb": thumb(original, actual, info)})
+    items.sort(key=lambda i: (-i["time"], i["id"]))
+    return {"count": len(inside), "items": items[:SHOWN]}
+
+
+def free_place(path):
+    """The path itself, or the same name marked as restored when it is taken."""
+    if not os.path.lexists(path):
+        return path
+    folder, name = os.path.split(path)
+    stem, ext = os.path.splitext(name)
+    n = 1
+    while True:
+        mark = " (restored)" if n == 1 else f" (restored {n})"
+        new = os.path.join(folder, stem + mark + ext)
+        if not os.path.lexists(new):
+            return new
+        n += 1
+
+
+def restore(name):
+    if not valid(name):
+        sys.exit("Not a thing in the trash.")
+    source = os.path.join(TRASH, "files", name)
+    if name not in names("files"):
+        sys.exit("That is no longer in the trash.")
+    try:
+        original, _ = read_info(name)
+    except (OSError, KeyError, ValueError):
+        sys.exit("The trash does not say where that came from.")
+    os.makedirs(os.path.dirname(original), exist_ok=True)
+    shutil.move(source, free_place(original))
+    os.remove(os.path.join(TRASH, "info", name + ".trashinfo"))
+
+
+def delete(path):
+    """Removes a file or a whole folder. A link is removed, never followed."""
+    if not stat.S_ISDIR(os.lstat(path).st_mode):
+        os.remove(path)
+        return
+    # A folder that may not be written to would keep its contents.
+    for folder, _, _ in os.walk(path):
+        try:
+            os.chmod(folder, stat.S_IMODE(os.lstat(folder).st_mode) | stat.S_IRWXU)
+        except OSError:
+            pass
+    shutil.rmtree(path)
+
+
+def empty():
+    failed = 0
+    for folder in ("files", "info", "expunged"):
+        for name in names(folder):
+            try:
+                delete(os.path.join(TRASH, folder, name))
+            except OSError as e:
+                print(e, file=sys.stderr)
+                failed = 1
+    if not os.path.islink(TRASH):
+        try:
+            os.remove(os.path.join(TRASH, "directorysizes"))
+        except FileNotFoundError:
+            pass
+    sys.exit(failed)
+
+
+def gio(*args):
+    sys.exit(subprocess.call(["gio", *args]))
+
+
+def main(command="", *args):
+    if command == "recent" and not args:
+        print(json.dumps(recent()))
+    elif command == "trash-list" and not args:
+        print(json.dumps(trash_list()))
+    elif command == "trash" and args:
+        gio("trash", *(os.path.abspath(a) for a in args))
+    elif command == "restore" and len(args) == 1:
+        restore(args[0])
+    elif command == "empty" and not args:
+        empty()
+    elif command == "reveal" and len(args) <= 1:
+        gio("open", os.path.dirname(os.path.abspath(args[0])) if args else downloads())
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

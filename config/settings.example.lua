@@ -6,4 +6,6 @@ return {
     -- terminal = "ghostty",
     -- keyboard = "us,gr",
     -- keyboard_options = "grp:alt_shift_toggle",
+    -- Hot corners. A corner you leave out does nothing; corners = false turns all off. Log in again after a change.
+    -- corners = { top_left = "workspaces", top_right = "windows", bottom_left = "apps", bottom_right = "desktop" },
 }

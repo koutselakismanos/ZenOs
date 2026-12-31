@@ -84,6 +84,8 @@ key("SHIFT + grave", shell("switch window -1"), "Switch this app's windows back"
 key("N", shell("pane inbox"), "Notifications")
 key("M", shell("pane system"), "How the computer is doing")
 key("D", shell("pane clock"), "Calendar, sound and Wi-Fi")
+key("SHIFT + D", shell("desktop"), "Show the desktop")
+key("SHIFT + V", shell("clipboard"), "What you copied")
 
 ---- Apps ----
 
@@ -93,7 +95,7 @@ key("O", hl.dsp.exec_cmd(prefs.files), "Files")
 key("B", hl.dsp.exec_cmd(prefs.browser), "Browser")
 
 local shot = os.getenv("HOME") .. "/.config/hypr/screenshot.sh"
-key("SHIFT + S", hl.dsp.exec_cmd(shot .. " area"), "Screenshot of an area")
+key("SHIFT + S", shell("shot"), "Screenshot")
 hl.bind("Print", hl.dsp.exec_cmd(shot .. " screen"), { description = "Screenshot of the screen" })
 
 ---- Laptop keys ----

@@ -11,7 +11,7 @@ Singleton {
 
     // The panel growing out of the bar: "", "clock", "inbox" or "system".
     property string pane: ""
-    // The full-screen view: "", "overview", "launcher" or "switcher".
+    // The full-screen view: "", "overview", "launcher", "switcher", "appwindows", "shot" or "clipboard".
     property string view: ""
     // True while Mod is held.
     property bool hints: false
@@ -20,6 +20,12 @@ Singleton {
     signal modReleased()
 
     readonly property string mod: (Quickshell.env("DESK_MOD") || "SUPER") === "ALT" ? "Alt" : "Super"
+    // What each corner of a screen does: top left, top right, bottom left, bottom right. "" is off.
+    property var corners: {
+        const usual = ["workspaces", "windows", "apps", "desktop"];
+        const set = (Quickshell.env("DESK_CORNERS") || "").split(",");
+        return set.length === 4 ? set.map((a, i) => a === "" || usual.includes(a) ? a : usual[i]) : usual;
+    }
     // Same order as the letters in config/hypr/keys.lua.
     readonly property var letters: ["A", "S", "G", "H", "L", "W", "R", "U"]
 
@@ -75,6 +81,21 @@ Singleton {
     function launch(entry) { entry.execute() }
     function screenshot(kind) { Quickshell.execDetached([Quickshell.env("HOME") + "/.config/hypr/screenshot.sh", kind]) }
 
+    // A panel on its way out must not be in the picture.
+    function takeShot() { if (pane || (view && view !== "shot")) { dismiss(); shotSoon.restart() } else toggleView("shot") }
+    Timer { id: shotSoon; interval: Theme.slow + 100; onTriggered: root.view = "shot" }
+
+    // The desktop is a workspace of its own. Where each screen came from is remembered.
+    property var cameFrom: ({})
+    function toggleDesktop() {
+        const here = Hyprland.focusedWorkspace;
+        if (here?.name === "desktop") return go(cameFrom[monitorName] ?? 1);
+        cameFrom[monitorName] = current > 0 ? current : `"name:${here.name}"`;
+        // An open scratchpad would stay in front of it.
+        if (Hyprland.focusedMonitor?.lastIpcObject?.specialWorkspace?.name) togglePad();
+        lua(`hl.dsp.focus({ workspace = "name:desktop", on_current_monitor = true })`);
+    }
+
     function togglePane(name) { view = ""; pane = pane === name ? "" : name }
     function toggleView(name) { pane = ""; view = view === name ? "" : name }
     function dismiss() { pane = ""; view = "" }
@@ -84,7 +105,10 @@ Singleton {
         if (what === "overview" || what === "launcher") {
             // Tapping Mod closes whatever is open before it opens anything.
             if (what === "overview" && a === "toggle" && (view || pane)) dismiss(); else toggleView(what);
-        } else if (what === "pane") togglePane(a);
+        } else if (what === "appwindows" || what === "clipboard") toggleView(what);
+        else if (what === "shot") takeShot();
+        else if (what === "desktop") { dismiss(); toggleDesktop() }
+        else if (what === "pane") togglePane(a);
         else if (what === "hints") { hints = a === "on"; if (hints) Hyprland.refreshToplevels() }
         else if (what === "window") focusWindow(visibleWindows()[+a - 1]);
         else if (what === "switch") switchRequested(a, +b);

@@ -33,6 +33,10 @@ local prefs = {
     keyboard = "us",          -- "us,gr" with keyboard_options = "grp:alt_shift_toggle" adds Greek
     keyboard_options = "",
     natural_scroll = true,    -- touchpad scrolls like a Mac
+
+    -- Push the pointer into a corner of the screen. "workspaces", "windows" (of this app), "apps",
+    -- "desktop", or "" for nothing. corners = false turns all four off.
+    corners = { top_left = "workspaces", top_right = "windows", bottom_left = "apps", bottom_right = "desktop" },
 }
 
 -- Your own settings win. A mistake in that file must not cost you your keys, so it is reported instead.
@@ -48,5 +52,10 @@ if file then
         prefs.problem = ok and "settings.lua must return a table" or tostring(mine)
     end
 end
+
+-- The corners as one line for the shell, which uses its own defaults if this is empty.
+local c = prefs.corners == false and {} or prefs.corners
+local function word(v) return type(v) == "string" and v or "" end
+prefs.corner_line = type(c) ~= "table" and "" or table.concat({ word(c.top_left), word(c.top_right), word(c.bottom_left), word(c.bottom_right) }, ",")
 
 return prefs

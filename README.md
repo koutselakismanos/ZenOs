@@ -2,7 +2,7 @@
 
 A desktop for Fedora: a Hyprland config written in Lua (0.55 or newer) and a shell for it written with Quickshell (0.3 or newer). The shell provides the bar, dock, launcher, workspace overview, app switcher, notifications and on-screen key hints.
 
-The installer has not been run on a real Fedora machine yet. For a first look, use a virtual machine with 3D acceleration turned on.
+The installer works in a clean Fedora 45 container, but this desktop has not been used on a real computer yet. For a first look, use a virtual machine with 3D acceleration turned on.
 
 ## Try it
 
@@ -11,7 +11,7 @@ On Fedora 44 or 45, as your normal user:
     ./install.sh --dry-run    # see what it would do
     ./install.sh
 
-It installs packages (some from community COPR repositories, and dnf asks before going ahead), including F3D for CAD and 3D files, and links the two config folders into `~/.config`. Anything already there is renamed to `<name>.backup-<date>-<time>`.
+It installs packages (some from community COPR repositories, and dnf asks before going ahead), including F3D for CAD and 3D files, and links the two config folders into `~/.config`. dnf also asks you to accept the signing key of the community repository. Anything already there is renamed to `<name>.backup-<date>-<time>`.
 
 Then log out, open the gear menu on the login screen and choose Hyprland. GNOME stays in the same menu as your way back. To leave Hyprland, open the launcher and choose Log out.
 

@@ -2,7 +2,9 @@
 
 A desktop for Fedora: a Hyprland config written in Lua (0.55 or newer) and a shell for it written with Quickshell (0.3 or newer). The shell provides the bar, dock, launcher, workspace overview, app switcher, notifications and on-screen key hints.
 
-The installer works in a clean Fedora 45 container, but this desktop has not been used on a real computer yet. For a first look, use a virtual machine with 3D acceleration turned on.
+Checked on Fedora 45: the installer on Intel and AMD, and the whole desktop on ARM in UTM on an M1 Mac. It has not run directly on a computer yet.
+
+In UTM on a Mac, use QEMU with hardware OpenGL, set Renderer Backend to Apple Core OpenGL (otherwise the bar icons break), and set `mod = "ALT"` in `config/hypr/prefs.lua`, because macOS keeps Command+Space and Command+Tab.
 
 ## Try it
 

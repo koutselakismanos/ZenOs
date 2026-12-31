@@ -30,7 +30,7 @@ at_least() {
 }
 
 install_packages() {
-    local pkgs=(quickshell xdg-desktop-portal-hyprland hyprpolkitagent grim slurp wl-clipboard
+    local pkgs=(quickshell xdg-desktop-portal-hyprland hyprpolkitagent hyprland-guiutils grim slurp wl-clipboard
         libnotify brightnessctl playerctl wireplumber)
     local need_quickshell=1
     if ! have Hyprland; then

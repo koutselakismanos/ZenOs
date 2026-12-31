@@ -17,7 +17,8 @@ require("rules")
 require("keys")
 
 hl.on("hyprland.start", function()
-    hl.exec_cmd("qs -c desk")
+    -- The portal only starts once the session target is up, and the shell asks for the portal right away.
+    hl.exec_cmd("systemctl --user start hyprland-session.target; exec qs -c desk")
     -- Asks for your password when an app needs administrator rights.
     hl.exec_cmd("systemctl --user start hyprpolkitagent")
 end)

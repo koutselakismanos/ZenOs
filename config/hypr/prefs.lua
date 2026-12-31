@@ -16,7 +16,8 @@ local function first(names)
 end
 
 return {
-    -- "SUPER" is the Windows key. "ALT" also works, but it hides Alt shortcuts inside apps.
+    -- "SUPER" is the Windows key, or Command on a Mac. "ALT" (Option) is handy in a virtual machine on a Mac,
+    -- where macOS keeps Command+Space and Command+Tab, but it hides Alt shortcuts inside apps.
     mod = os.getenv("DESK_MOD") or "SUPER",
 
     terminal = first({ "ghostty", "ptyxis --new-window", "foot", "kitty" }),

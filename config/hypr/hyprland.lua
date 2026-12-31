@@ -2,6 +2,7 @@
 local prefs = require("prefs")
 
 hl.env("XCURSOR_SIZE", "24")
+hl.env("DESK_MOD", prefs.mod)   -- so the shell shows the right key
 hl.config({
     input = {
         kb_layout = prefs.keyboard,

@@ -1,4 +1,4 @@
--- The few things you are most likely to change. Save the file and Hyprland reloads it.
+-- The defaults. Put your own choices in ~/.config/zen/settings.lua, which updates never touch.
 
 local function installed(name)
     for dir in (os.getenv("PATH") or "/usr/bin"):gmatch("[^:]+") do
@@ -15,7 +15,7 @@ local function first(names)
     return names[1]
 end
 
-return {
+local prefs = {
     -- "SUPER" is the Windows key, or Command on a Mac. "ALT" (Option) is handy in a virtual machine on a Mac,
     -- where macOS keeps Command+Space and Command+Tab, but it hides Alt shortcuts inside apps.
     mod = os.getenv("DESK_MOD") or "SUPER",
@@ -34,3 +34,19 @@ return {
     keyboard_options = "",
     natural_scroll = true,    -- touchpad scrolls like a Mac
 }
+
+-- Your own settings win. A mistake in that file must not cost you your keys, so it is reported instead.
+local path = (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config") .. "/zen/settings.lua"
+local file = io.open(path)
+if file then
+    local chunk, problem = load(file:read("a"), "@settings.lua")
+    file:close()
+    local ok, mine = pcall(chunk or function() error(problem, 0) end)
+    if ok and type(mine) == "table" then
+        for name, value in pairs(mine) do prefs[name] = value end
+    else
+        prefs.problem = ok and "settings.lua must return a table" or tostring(mine)
+    end
+end
+
+return prefs

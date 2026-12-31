@@ -83,6 +83,11 @@ fi
 
 link "$REPO/config/hypr" "$CONFIG/hypr"
 link "$REPO/config/quickshell/desk" "$CONFIG/quickshell/desk"
+link "$REPO/bin/zen" "$HOME/.local/bin/zen"
+if [ ! -e "$CONFIG/zen/settings.lua" ]; then
+    run mkdir -p "$CONFIG/zen"
+    run cp "$REPO/config/settings.example.lua" "$CONFIG/zen/settings.lua"
+fi
 
 if [ "$dry" = 1 ]; then echo "Dry run: nothing was changed."; exit 0; fi
 echo "Done. Log out, then pick Hyprland from the gear menu on the login screen."

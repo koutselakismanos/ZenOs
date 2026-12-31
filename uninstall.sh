@@ -7,7 +7,7 @@ CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
 if [ "$(id -u)" -eq 0 ]; then echo "Run this as your normal user, not root." >&2; exit 1; fi
 shopt -s nullglob
 
-for dest in "$CONFIG/hypr" "$CONFIG/quickshell/desk"; do
+for dest in "$CONFIG/hypr" "$CONFIG/quickshell/desk" "$HOME/.local/bin/zen"; do
     if ! { [ -L "$dest" ] && [[ $(readlink "$dest") == "$REPO"/* ]]; }; then
         echo "Left alone (not a link into this repo): $dest"
         continue
@@ -20,4 +20,4 @@ for dest in "$CONFIG/hypr" "$CONFIG/quickshell/desk"; do
         echo "Restored ${backups[-1]}"
     fi
 done
-echo "Packages were not removed."
+echo "Packages and your settings in $CONFIG/zen were not removed."

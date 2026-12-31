@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# zen update | back | version
+set -euo pipefail
+
+REPO="$(cd -P "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/zen"
+in_repo() { git -C "$REPO" "$@"; }
+name() { in_repo log -1 --format='%h, %cd: %s' --date=format:'%d %b %H:%M' "$1"; }
+stop() { echo "$*" >&2; exit 1; }
+
+# Uses the files that are now in place.
+apply() {
+    local from=$1
+    # The installer also makes new links, so run all of it when it changed.
+    if ! in_repo diff --quiet "$from" HEAD -- install.sh; then "$REPO/install.sh"; fi
+    if hyprctl version >/dev/null 2>&1; then
+        hyprctl reload >/dev/null
+        qs -c desk kill >/dev/null 2>&1 || true
+        hyprctl dispatch 'hl.dsp.exec_cmd("qs -c desk")' >/dev/null
+    fi
+}
+
+clean() {
+    [ -z "$(in_repo status --porcelain)" ] || stop "There are changes in $REPO that are not part of ZenOs yet:
+$(in_repo status --short)
+Nothing was changed. Keep them with: git -C $REPO stash"
+}
+
+case "${1:-}" in
+update)
+    clean
+    old=$(in_repo rev-parse HEAD)
+    in_repo fetch --quiet origin main
+    new=$(in_repo rev-parse origin/main)
+    if [ "$old" = "$new" ]; then echo "You have the newest version ($(name HEAD))."; exit 0; fi
+    in_repo switch --quiet main
+    in_repo merge --quiet --ff-only origin/main
+    mkdir -p "$STATE"; echo "$old" > "$STATE/previous"
+    echo "New in this version:"; in_repo log --format='  %s' "$old..HEAD"
+    apply "$old"
+    echo "Updated. To return to the version before: zen back"
+    ;;
+back)
+    clean
+    [ -s "$STATE/previous" ] || stop "There is no earlier version to return to."
+    old=$(in_repo rev-parse HEAD)
+    in_repo switch --quiet --detach "$(cat "$STATE/previous")"
+    rm "$STATE/previous"
+    apply "$old"
+    echo "Back to $(name HEAD). zen update brings the newest version again."
+    ;;
+version) name HEAD ;;
+*) echo "zen update    get the newest ZenOs and use it
+zen back      return to the version before the last update
+zen version   show which version this is" ;;
+esac

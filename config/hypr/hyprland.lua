@@ -22,3 +22,7 @@ hl.on("hyprland.start", function()
     -- Asks for your password when an app needs administrator rights.
     hl.exec_cmd("systemctl --user start hyprpolkitagent")
 end)
+
+if prefs.problem then
+    hl.exec_cmd("notify-send 'Your settings were not used' '" .. prefs.problem:gsub("'", "") .. "'")
+end

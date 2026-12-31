@@ -1,0 +1,4 @@
+#!/bin/bash
+# usage: vmx <<< "python code"; waits for the result
+n=$(date +%s%N); cat > /tmp/w/cmd/$n.tmp; mv /tmp/w/cmd/$n.tmp /tmp/w/cmd/$n.py
+for i in $(seq 1 ${T:-600}); do [ -f /tmp/w/out/$n.txt ] && { cat /tmp/w/out/$n.txt; exit; }; sleep .2; done; echo TIMEOUT

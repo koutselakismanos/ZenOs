@@ -1,0 +1,3 @@
+#!/bin/bash
+# runs shell lines against the fast stand-in session: sx <<< 'run "launcher toggle"; sleep .5; shot x'
+docker exec -i nix bash -c '. /w/sim/env.sh; . /dev/stdin'

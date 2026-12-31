@@ -69,7 +69,6 @@ Item {
             { title: "Scratchpad", icon: Icons.pad, run: () => Desk.togglePad() },
             { title: Theme.light ? "Dark look" : "Light look", words: "theme mode", icon: Theme.light ? Icons.moon : Icons.sun, stay: true, run: () => Theme.light = !Theme.light },
             { title: "Name this workspace", words: "title rename", icon: Icons.pencil, stay: true, run: view => view.type("name ") },
-            { title: "Lock the screen", icon: Icons.lock, run: () => Quickshell.execDetached(["loginctl", "lock-session"]) },
             { title: "Log out", confirm: "log out", icon: Icons.logout, run: () => Desk.lua("hl.dsp.exit()") },
             { title: "Restart", words: "reboot", confirm: "restart", icon: Icons.restart, run: () => Quickshell.execDetached(["systemctl", "reboot"]) },
             { title: "Shut down", words: "power off", confirm: "shut down", icon: Icons.power, run: () => Quickshell.execDetached(["systemctl", "poweroff"]) },

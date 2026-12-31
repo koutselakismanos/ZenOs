@@ -17,4 +17,6 @@ require("keys")
 
 hl.on("hyprland.start", function()
     hl.exec_cmd("qs -c desk")
+    -- Asks for your password when an app needs administrator rights.
+    hl.exec_cmd("systemctl --user start hyprpolkitagent")
 end)

@@ -1,0 +1,7 @@
+exec(open("/w/vm/lib.py").read(), g)
+u("hyprctl dispatch 'hl.dsp.exit()'"); time.sleep(2)
+machine.succeed("mkdir -p /home/manos/.config && rm -rf /home/manos/.config/hypr /home/manos/.config/quickshell && ln -sfn /dots/config/hypr /home/manos/.config/hypr && ln -sfn /dots/config/quickshell /home/manos/.config/quickshell && chown -hR manos /home/manos/.config")
+machine.send_chars("start-hyprland > /tmp/hypr.log 2>&1\n")
+time.sleep(16)
+print(u("hyprctl configerrors; hyprctl layers"))
+print(restart_shell())

@@ -2,11 +2,29 @@
 # Digit (https://digit.rocks, MIT) with the additions for this desktop.
 #   bash zen-digit.sh              build and install it
 #   bash zen-digit.sh --original   the same version of Digit without the additions
+#   bash zen-digit.sh --iphone     only adds Tether (https://github.com/zackb/tether, MIT), which links an iPhone
 set -euo pipefail
 base=db003c3cd28a009d63af75fe241bffd431f7aa7e
 self=$(realpath "$0")
 src=${XDG_CACHE_HOME:-$HOME/.cache}/zen-digit
 [ "$(id -u)" != 0 ] || { echo "Run this as yourself, not with sudo. It asks for your password when it needs it."; exit 1; }
+if [ "${1:-}" = --iphone ]; then
+    echo "1/3  Tether, from its author's Fedora repository"
+    sudo dnf -y install dnf5-plugins
+    sudo dnf -y copr enable zackb/tether
+    sudo dnf -y install tether avahi
+    echo "2/3  Letting the iPhone find this computer on your network"
+    sudo systemctl enable --now avahi-daemon
+    if systemctl is-active -q firewalld; then
+        sudo firewall-cmd -q --permanent --add-service=tether
+        sudo firewall-cmd -q --reload
+    fi
+    echo "3/3  Starting it"
+    systemctl --user enable --now tetherd.service
+    echo "Done. Get \"Tether - Linux Companion\" on the iPhone, open Tether here, and pair them on the same Wi-Fi."
+    echo "Notifications, messages and calls also need Bluetooth. Before pairing it, run what this prints: tether bt setup"
+    exit 0
+fi
 if rpm -q digit digit-git >/dev/null 2>&1; then
     echo "Digit is installed as a package. Remove it first: sudo dnf remove digit digit-git"; exit 1
 fi

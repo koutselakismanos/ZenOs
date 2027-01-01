@@ -1,0 +1,2224 @@
+diff --git a/crates/files/src/main.rs b/crates/files/src/main.rs
+index 1a3e19c..f9d225e 100644
+--- a/crates/files/src/main.rs
++++ b/crates/files/src/main.rs
+@@ -440,7 +440,7 @@ fn crumbs(f: &Files, loc: &gio::File) {
+         let dest = c.clone();
+         drop.connect_drop(move |t, v, _, _| {
+             let Ok(list) = v.get::<gdk::FileList>() else { return false };
+-            ops::dropped(list.files(), &dest, t.current_event_state().contains(gdk::ModifierType::CONTROL_MASK));
++            ops::dropped(list.files(), &dest, t.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) || kit::drag::keeps(t.current_drop()));
+             true
+         });
+         b.add_controller(drop);
+diff --git a/crates/files/src/pane.rs b/crates/files/src/pane.rs
+index d60e19d..8cff439 100644
+--- a/crates/files/src/pane.rs
++++ b/crates/files/src/pane.rs
+@@ -1120,7 +1120,7 @@ impl Pane {
+             if files.is_empty() {
+                 return false;
+             }
+-            ops::dropped(files, &dest, t.current_event_state().contains(gdk::ModifierType::CONTROL_MASK));
++            ops::dropped(files, &dest, t.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) || kit::drag::keeps(t.current_drop()));
+             true
+         });
+         w.add_controller(drop);
+@@ -1328,7 +1328,7 @@ impl Pane {
+                 if files.is_empty() {
+                     return false;
+                 }
+-                ops::dropped(files, &dest, t.current_event_state().contains(gdk::ModifierType::CONTROL_MASK));
++                ops::dropped(files, &dest, t.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) || kit::drag::keeps(t.current_drop()));
+                 true
+             });
+             w.add_controller(drop);
+diff --git a/crates/files/src/side.rs b/crates/files/src/side.rs
+index e9a2c9c..d4facef 100644
+--- a/crates/files/src/side.rs
++++ b/crates/files/src/side.rs
+@@ -369,7 +369,7 @@ impl Side {
+             let to = dest.clone();
+             drop.connect_drop(move |t, v, _, _| {
+                 let Ok(list) = v.get::<gdk::FileList>() else { return false };
+-                crate::ops::dropped(list.files(), &to, t.current_event_state().contains(gdk::ModifierType::CONTROL_MASK));
++                crate::ops::dropped(list.files(), &to, t.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) || kit::drag::keeps(t.current_drop()));
+                 true
+             });
+             row.add_controller(drop);
+diff --git a/crates/kit/src/config.rs b/crates/kit/src/config.rs
+index 0819ab1..a74ddba 100644
+--- a/crates/kit/src/config.rs
++++ b/crates/kit/src/config.rs
+@@ -60,6 +60,8 @@ pub struct Config {
+     pub intro: bool,
+     pub intro_sound: bool,
+     pub smooth_caret: bool,
++    /// Holding Super shows what the keys do (Hyprland).
++    pub hold_hints: bool,
+     pub fullscreen_edges: bool,
+     pub fullscreen_peeks: bool,
+     pub battery_percent: bool,
+@@ -229,15 +231,16 @@ impl Default for Config {
+             dock_icons: "light".into(),
+             dock_apps: true,
+             corner_top_left: "workspaces".into(),
+-            corner_top_right: "none".into(),
+-            corner_bottom_left: "none".into(),
+-            corner_bottom_right: "control".into(),
++            corner_top_right: "windows".into(),
++            corner_bottom_left: "apps".into(),
++            corner_bottom_right: "desktop".into(),
+             monitor_corners: toml::Table::new(),
+             icon_theme: None,
+             hover: true,
+             intro: true,
+             intro_sound: true,
+             smooth_caret: true,
++            hold_hints: true,
+             fullscreen_edges: false,
+             fullscreen_peeks: true,
+             battery_percent: false,
+diff --git a/crates/kit/src/corners.rs b/crates/kit/src/corners.rs
+index 7be8a97..a4faffc 100644
+--- a/crates/kit/src/corners.rs
++++ b/crates/kit/src/corners.rs
+@@ -34,14 +34,34 @@ pub enum Panel {
+     None,
+     Workspaces,
+     Control,
++    Apps,
++    Windows,
++    Desktop,
+ }
+ 
+ impl Panel {
++    pub const ALL: [Self; 6] = [Self::None, Self::Workspaces, Self::Control, Self::Apps, Self::Windows, Self::Desktop];
++
++    /// What the panel is called, as people read it.
++    pub const fn label(self) -> &'static str {
++        match self {
++            Self::None => "Nothing",
++            Self::Workspaces => "Workspaces",
++            Self::Control => "Control Center",
++            Self::Apps => "All apps",
++            Self::Windows => "This app's windows",
++            Self::Desktop => "Show desktop",
++        }
++    }
++
+     pub const fn value(self) -> &'static str {
+         match self {
+             Self::None => "none",
+             Self::Workspaces => "workspaces",
+             Self::Control => "control",
++            Self::Apps => "apps",
++            Self::Windows => "windows",
++            Self::Desktop => "desktop",
+         }
+     }
+ 
+@@ -49,13 +69,16 @@ impl Panel {
+         match value {
+             "workspaces" => Self::Workspaces,
+             "control" => Self::Control,
++            "apps" => Self::Apps,
++            "windows" => Self::Windows,
++            "desktop" => Self::Desktop,
+             _ => Self::None,
+         }
+     }
+ }
+ 
+ pub fn read(prefs: &toml::Table) -> [Panel; 4] {
+-    let defaults = [Panel::Workspaces, Panel::None, Panel::None, Panel::Control];
++    let defaults = [Panel::Workspaces, Panel::Windows, Panel::Apps, Panel::Desktop];
+     let mut assignment = [Panel::None; 4];
+     for (i, corner) in Corner::ALL.into_iter().enumerate() {
+         let panel = prefs.get(corner.key()).map_or(defaults[i], |v| v.as_str().map_or(Panel::None, Panel::parse));
+@@ -135,7 +158,7 @@ mod tests {
+ 
+     #[test]
+     fn defaults_and_corner_properties() {
+-        assert_eq!(read(&toml::Table::new()), [Workspaces, None, None, Control]);
++        assert_eq!(read(&toml::Table::new()), [Workspaces, Windows, Apps, Desktop]);
+         assert_eq!(Corner::ALL.map(Corner::key), ["corner_top_left", "corner_top_right", "corner_bottom_left", "corner_bottom_right"]);
+         assert_eq!(Corner::ALL.map(Corner::is_top), [true, true, false, false]);
+         assert_eq!(Corner::ALL.map(Corner::is_left), [true, false, true, false]);
+@@ -147,19 +170,19 @@ mod tests {
+     #[test]
+     fn first_duplicate_wins_including_defaults() {
+         let prefs = "corner_top_right = 'workspaces'\ncorner_bottom_left = 'control'".parse().unwrap();
+-        assert_eq!(read(&prefs), [Workspaces, None, Control, None]);
++        assert_eq!(read(&prefs), [Workspaces, None, Control, Desktop]);
+         let prefs = "corner_top_left = 'control'\ncorner_top_right = 'control'\ncorner_bottom_left = 'workspaces'".parse().unwrap();
+-        assert_eq!(read(&prefs), [Control, None, Workspaces, None]);
++        assert_eq!(read(&prefs), [Control, None, Workspaces, Desktop]);
+     }
+ 
+     #[test]
+     fn a_screen_keeps_corners_of_its_own_and_the_rest_share_theirs() {
+         let shared: toml::Table = "corner_top_left = 'control'\ncorner_bottom_right = 'none'".parse().unwrap();
+-        assert_eq!(read_on(&shared, "HDMI-A-1"), [Control, None, None, None]);
++        assert_eq!(read_on(&shared, "HDMI-A-1"), [Control, Windows, Apps, None]);
+         let mut prefs = shared.clone();
+         prefs.insert(MONITORS.into(), with_monitor(&prefs, "HDMI-A-1", &[None, Workspaces, None, Control]));
+         assert_eq!(read_on(&prefs, "HDMI-A-1"), [None, Workspaces, None, Control]);
+-        assert_eq!(read_on(&prefs, "DP-2"), [Control, None, None, None]);
++        assert_eq!(read_on(&prefs, "DP-2"), [Control, Windows, Apps, None]);
+         prefs.insert(MONITORS.into(), with_monitor(&prefs, "DP-2", &[Workspaces, None, None, None]));
+         assert_eq!(read_on(&prefs, "HDMI-A-1"), [None, Workspaces, None, Control], "another screen's corners stay");
+         assert_eq!(monitors(&prefs).len(), 2);
+@@ -202,12 +225,11 @@ mod tests {
+ 
+     #[test]
+     fn invalid_values_disable_a_corner() {
+-        for p in [None, Workspaces, Control] {
++        for p in Panel::ALL {
+             assert_eq!(Panel::parse(p.value()), p);
+         }
+         assert_eq!(Panel::parse("unknown"), None);
+-        assert_eq!(read(&toml::Table::new()), [Workspaces, None, None, Control]);
+-        let prefs = "corner_top_left = false\ncorner_bottom_right = 'unknown'".parse().unwrap();
++        let prefs = "corner_top_right = false\ncorner_bottom_left = false\ncorner_top_left = false\ncorner_bottom_right = 'unknown'".parse().unwrap();
+         assert_eq!(read(&prefs), [None; 4]);
+     }
+ }
+diff --git a/crates/kit/src/drag.rs b/crates/kit/src/drag.rs
+index e3c6d79..aa02c33 100644
+--- a/crates/kit/src/drag.rs
++++ b/crates/kit/src/drag.rs
+@@ -2,6 +2,14 @@
+ use gtk::{gdk, glib, prelude::*};
+ use std::{cell::Cell, ffi::c_void, rc::Rc};
+ 
++/// Offered by drags whose files must stay where they are. Digit's own drop targets move files by
++/// default whatever actions a drag offers, so they look for this and copy instead.
++pub const KEEP: &str = "application/x-digit-keep";
++
++pub fn keeps(drop: Option<gdk::Drop>) -> bool {
++    drop.is_some_and(|d| d.formats().contain_mime_type(KEEP))
++}
++
+ /// Install before the first frame. No caller may hold a model borrow here.
+ pub fn set_icon(drag: &gdk::Drag, paintable: &gdk::Paintable, hotspot: (i32, i32)) -> gtk::Picture {
+     let icon = gtk::DragIcon::for_drag(drag);
+diff --git a/crates/kit/src/hyprconf.rs b/crates/kit/src/hyprconf.rs
+index 70feea5..d320bda 100644
+--- a/crates/kit/src/hyprconf.rs
++++ b/crates/kit/src/hyprconf.rs
+@@ -149,10 +149,30 @@ fn action(b: &Bind, across: bool) -> Option<String> {
+ /// digit-keybinds.lua: every shortcut in effect, each unbinding its keys first so digit's
+ /// binding replaces whatever the user's config put there.
+ pub fn render_keybinds(binds: &[Bind]) -> String {
+-    render_keybinds_with(binds, keybinds::spaces_across())
+-}
+-
+-fn render_keybinds_with(binds: &[Bind], across: bool) -> String {
++    render_keybinds_with(binds, keybinds::spaces_across(), crate::prefs::flag(&crate::prefs::read(), "hold_hints", true))
++}
++
++/// Holding Super alone shows the shell's hints; another key or letting go takes them away.
++/// 133 and 134 are the Super keys.
++fn hold_hints() -> String {
++    let exec = |arg: &str| format!("hl.exec_cmd({})", lua_str(&format!("{} key {arg}", bin().join("digitctl").display())));
++    format!(
++        "-- Holding Super alone for a moment shows what the keys do (Settings > Keyboard).\n\
++         do\n    local held, hinting, timer = false, false, nil\n    \
++         local function stop()\n        if timer then\n            timer:set_enabled(false)\n            timer = nil\n        end\n        \
++         if hinting then\n            hinting = false\n            {off}\n        end\n    end\n    \
++         hl.on(\"input.keyboard.key\", function(code, _, state)\n        \
++         if code == 133 or code == 134 then\n            \
++         if state == 1 then\n                stop()\n                held = true\n                \
++         timer = hl.timer(function()\n                    if held then\n                        hinting = true\n                        {on}\n                    end\n                end, {{ timeout = 380, type = \"oneshot\" }})\n            \
++         elseif state == 0 and held then\n                held = false\n                stop()\n            end\n        \
++         elseif held and state == 1 then\n            held = false\n            stop()\n        end\n    end)\nend\n\n",
++        on = exec("hints-on"),
++        off = exec("hints-off"),
++    )
++}
++
++fn render_keybinds_with(binds: &[Bind], across: bool, hints: bool) -> String {
+     // A shortcut on several combinations is bound once for each.
+     let binds = &keybinds::expand(binds);
+     let mut out = String::from(
+@@ -201,6 +221,9 @@ fn render_keybinds_with(binds: &[Bind], across: bool) -> String {
+          -- Settings lets keys through to itself while you record a new shortcut; Escape leaves.\n\
+          hl.define_submap(\"digit-capture\", function()\n    hl.bind(\"ESCAPE\", hl.dsp.submap(\"reset\"))\nend)\n\n",
+     );
++    if hints {
++        out.push_str(&hold_hints());
++    }
+     // A saved override keeps its keys if a new default lands on the same combination.
+     let taken: Vec<_> = binds.iter().filter(|b| supports(b) && (keybinds::changed(&b.id) || b.id.starts_with("custom-"))).map(|b| keybinds::normalize(&b.keys)).collect();
+     let mut placed = Vec::new();
+@@ -654,12 +677,20 @@ mod tests {
+         assert!(base_with(&"theme_qt = true".parse().unwrap(), "").contains("hl.env(\"QT_QPA_PLATFORMTHEME\", \"qt6ct\")"));
+     }
+ 
++    #[test]
++    fn holding_super_for_hints_is_written_only_while_on() {
++        let on = render_keybinds_with(&[], false, true);
++        assert!(on.contains("key hints-on\")") && on.contains("key hints-off\")") && on.contains("timeout = 380"));
++        let off = render_keybinds_with(&[], false, false);
++        assert!(!off.contains("hints-") && !off.contains("input.keyboard.key"));
++    }
++
+     #[test]
+     fn super_alone_binds_either_super_key_on_release_and_niri_leaves_it_out() {
+         let mut launcher = keybinds::defaults().into_iter().find(|b| b.id == "launcher").unwrap();
+         launcher.id = "custom-0".into();
+         launcher.keys = "SUPER".into();
+-        let rendered = render_keybinds_with(std::slice::from_ref(&launcher), false);
++        let rendered = render_keybinds_with(std::slice::from_ref(&launcher), false, false);
+         let lines: Vec<&str> = rendered.lines().filter(|l| l.starts_with("bind(")).collect();
+         assert_eq!(lines.len(), 2);
+         for (line, key) in lines.iter().zip(["Super_L", "Super_R"]) {
+@@ -894,13 +925,13 @@ mod tests {
+     #[test]
+     fn workspaces_are_reached_the_way_they_lie() {
+         let binds: Vec<_> = keybinds::defaults().into_iter().filter(|b| b.id.starts_with("focus-") || b.id.starts_with("move-") || b.id.starts_with("workspace-") || b.id.starts_with("to-workspace-")).collect();
+-        let stacked = render_keybinds_with(&binds, false);
++        let stacked = render_keybinds_with(&binds, false, false);
+         assert!(stacked.contains("bind(\"SUPER + SHIFT + DOWN\", move_toward(\"down\", 1))"));
+         assert!(stacked.contains("bind(\"SUPER + LEFT\", per_layout({ default = focus_toward(\"left\"), scrolling = hl.dsp.layout(\"focus l\") }))"));
+         assert!(stacked.contains("bind(\"SUPER + SHIFT + LEFT\", per_layout({ default = hl.dsp.window.move({ direction = \"left\" }), scrolling = hl.dsp.layout(\"swapcol l\") }))"));
+         assert!(stacked.contains("bind(\"SUPER + PAGE_DOWN\", step_workspace(1))"));
+         assert!(stacked.contains("bind(\"SUPER + SHIFT + PAGE_UP\", move_step_workspace(-1))"));
+-        let across = render_keybinds_with(&binds, true);
++        let across = render_keybinds_with(&binds, true, false);
+         assert!(across.contains("bind(\"SUPER + LEFT\", per_layout({ default = focus_toward(\"left\", -1), scrolling = focus_or_workspace(hl.dsp.layout(\"focus l\"), -1) }))"));
+         assert!(across.contains("bind(\"SUPER + SHIFT + RIGHT\", per_layout({ default = move_toward(\"right\", 1), scrolling = move_or_workspace(hl.dsp.layout(\"swapcol r\"), 1) }))"));
+         assert!(across.contains("bind(\"SUPER + UP\", focus_toward(\"up\"))"));
+@@ -916,7 +947,7 @@ mod tests {
+     #[test]
+     fn wheel_focus_and_window_defaults_render_to_hyprland_actions() {
+         let binds: Vec<_> = keybinds::defaults().into_iter().filter(|b| matches!(b.id.as_str(), "focus-up" | "workspace-next" | "workspace-prev") || b.id.starts_with("window-")).collect();
+-        let rendered = render_keybinds_with(&binds, false);
++        let rendered = render_keybinds_with(&binds, false, false);
+         // The arrows focus, on to the workspace past the last window; the wheel steps workspaces.
+         assert!(rendered.contains("bind(\"SUPER + UP\", focus_toward(\"up\", -1))"));
+         assert!(rendered.contains("bind(\"SUPER + mouse_up\", step_workspace(-1))"));
+diff --git a/crates/kit/src/keybinds.rs b/crates/kit/src/keybinds.rs
+index 1c9a4d2..b1ed027 100644
+--- a/crates/kit/src/keybinds.rs
++++ b/crates/kit/src/keybinds.rs
+@@ -179,6 +179,8 @@ pub fn defaults() -> Vec<Bind> {
+         bind("notch", "Shell", "Open the notch", "SUPER + SPACE", ctl("key notch"), n, false),
+         bind("launcher", "Shell", "Spotlight", "ALT + SPACE", ctl("key launcher"), n, false),
+         bind("appgrid", "Shell", "All apps", "SUPER + A", ctl("key appgrid"), n, false),
++        bind("appwindows", "Shell", "This app's windows", "", ctl("key appwindows"), n, false),
++        bind("show-desktop", "Shell", "Show desktop", "SUPER + D", ctl("key show-desktop"), n, false),
+         bind("clipboard", "Shell", "Clipboard history", "ALT + V", ctl("key clipboard"), n, false),
+         bind("control", "Shell", "Control Center", "ALT + C, XF86NotificationCenter", ctl("key control"), n, false),
+         bind("gamebar", "Shell", "Game Bar", "ALT + Z", ctl("gamebar toggle"), n, false),
+diff --git a/crates/kit/src/niriconf.rs b/crates/kit/src/niriconf.rs
+index d8dd69d..1f8a478 100644
+--- a/crates/kit/src/niriconf.rs
++++ b/crates/kit/src/niriconf.rs
+@@ -81,7 +81,7 @@ fn action(b: &Bind) -> Option<String> {
+     };
+     Some(match &b.act {
+         // niri has no per-workspace layouts, and hides windows from sharing only by rule.
+-        Act::Ctl(args) if matches!(args.as_str(), "key workspace-layout" | "key hide-share") => return None,
++        Act::Ctl(args) if matches!(args.as_str(), "key workspace-layout" | "key hide-share" | "key show-desktop") => return None,
+         Act::Ctl(args) => spawn(program("digitctl", args)),
+         Act::Run(cmd) => {
+             let (name, rest) = cmd.split_once(' ').unwrap_or((cmd, ""));
+diff --git a/crates/kit/src/wm.rs b/crates/kit/src/wm.rs
+index 271665e..348acbe 100644
+--- a/crates/kit/src/wm.rs
++++ b/crates/kit/src/wm.rs
+@@ -440,6 +440,62 @@ fn niri_fullscreen(output: &str) -> Option<bool> {
+     Some(ww >= w - 1.0 && wh >= h - 1.0)
+ }
+ 
++/// The workspace that is kept empty to show the desktop.
++const DESKTOP: &str = "desktop";
++
++/// The workspace each screen showed before its desktop.
++static BEFORE_DESKTOP: Mutex<std::collections::BTreeMap<String, String>> = Mutex::new(std::collections::BTreeMap::new());
++
++/// Where showing or leaving the desktop goes from the workspace (`id`, `name`), and what to
++/// remember to come back to.
++fn desktop_step((id, name): (i64, &str), before: Option<String>) -> (String, Option<String>) {
++    if name == DESKTOP {
++        (before.unwrap_or_else(|| "1".into()), None)
++    } else {
++        let here = if id > 0 { id.to_string() } else { format!("name:{name}") };
++        (format!("name:{DESKTOP}"), Some(here))
++    }
++}
++
++/// Shows the desktop on `output`, or goes back to the workspace it showed before. Hyprland only.
++pub fn show_desktop(output: &str) -> bool {
++    if which() != Wm::Hyprland {
++        return false;
++    }
++    let Ok(mut before) = BEFORE_DESKTOP.lock() else { return false };
++    let Some(monitor) = hypr_outputs().into_iter().find(|m| text(m, "name") == output) else { return false };
++    let Some(active) = monitor.get("activeWorkspace") else { return false };
++    let active = (active.get("id").and_then(Value::as_i64).unwrap_or(0), text(active, "name"));
++    let quoted = |s: &str| serde_json::to_string(s).unwrap_or_default();
++    hypr_dispatch(&format!("focusmonitor {output}"), &format!("hl.dsp.focus({{ monitor = {} }})", quoted(output)));
++    let special = monitor.get("specialWorkspace").map(|s| text(s, "name")).unwrap_or_default();
++    if !special.is_empty() {
++        let closed = toggle_special(special.strip_prefix("special:").unwrap_or(&special));
++        // The desktop was under it: it shows now.
++        if active.1 == DESKTOP {
++            return closed;
++        }
++    }
++    let (to, remember) = desktop_step((active.0, &active.1), before.get(output).cloned());
++    let went = hypr_dispatch(&format!("focusworkspaceoncurrentmonitor {to}"), &format!("hl.dsp.focus({{ workspace = {}, on_current_monitor = true }})", quoted(&to)));
++    if went {
++        match remember {
++            Some(here) => before.insert(output.to_string(), here),
++            None => before.remove(output),
++        };
++    }
++    went
++}
++
++/// The windows on the desktop's workspace, which has no number of its own.
++pub fn desktop_windows() -> Vec<u64> {
++    if which() != Wm::Hyprland {
++        return Vec::new();
++    }
++    let clients = hypr_json("clients").and_then(|v| v.as_array().cloned()).unwrap_or_default();
++    clients.iter().filter(|c| c.get("workspace").is_some_and(|w| text(w, "name") == DESKTOP)).filter_map(hex).collect()
++}
++
+ /// A Hyprland special workspace (scratchpad) that currently holds windows.
+ #[derive(Clone, Debug, Default)]
+ pub struct Special {
+@@ -459,6 +515,7 @@ pub fn specials() -> Vec<Special> {
+         .and_then(|v| v.as_array().cloned())
+         .unwrap_or_default()
+         .iter()
++        .filter(|w| text(w, "name") != DESKTOP)
+         .filter(|w| text(w, "name").starts_with("special:") || w.get("id").and_then(Value::as_i64).is_some_and(|i| i < 0))
+         .map(|w| {
+             let full = text(w, "name");
+@@ -866,6 +923,14 @@ pub fn layouts() -> Option<(Vec<String>, usize)> {
+ mod minimized_tests {
+     use super::*;
+ 
++    #[test]
++    fn the_desktop_is_left_for_the_workspace_it_covered() {
++        assert_eq!(desktop_step((3, "3"), None), ("name:desktop".into(), Some("3".into())));
++        assert_eq!(desktop_step((-5, "mail"), None).1, Some("name:mail".into()));
++        assert_eq!(desktop_step((-4, "desktop"), Some("3".into())), ("3".into(), None));
++        assert_eq!(desktop_step((-4, "desktop"), None), ("1".into(), None));
++    }
++
+     #[test]
+     fn the_center_floats_and_the_rest_of_the_screen_tiles() {
+         let at = |x, y| Zone::at(x, y, 1280.0, 720.0);
+diff --git a/crates/settings/src/desktop.rs b/crates/settings/src/desktop.rs
+index cee959b..1cd4e04 100644
+--- a/crates/settings/src/desktop.rs
++++ b/crates/settings/src/desktop.rs
+@@ -43,7 +43,7 @@ pub(crate) fn save_many(values: &[(&str, toml::Value)]) -> bool {
+     }
+     // Compositor settings (and the accent, which colors niri's window border) go straight into
+     // digit's part of the compositor config.
+-    if values.iter().any(|(key, _)| key.starts_with("hypr_") || key.starts_with("niri_") || matches!(*key, "spaces_always" | "window_rules" | "ui_accent" | "border_color" | "reduce_motion" | "reduced_effects" | "compositor_motion" | "terminal" | "theme_qt" | "nvidia_env" | "cursor_theme" | "cursor_size" | "hdr_fullscreen")) {
++    if values.iter().any(|(key, _)| key.starts_with("hypr_") || key.starts_with("niri_") || matches!(*key, "spaces_always" | "window_rules" | "ui_accent" | "border_color" | "reduce_motion" | "reduced_effects" | "compositor_motion" | "terminal" | "theme_qt" | "nvidia_env" | "cursor_theme" | "cursor_size" | "hdr_fullscreen" | "hold_hints")) {
+         apply_compositor();
+     }
+     if values.iter().any(|(key, _)| matches!(*key, "button_maximize" | "button_close")) {
+@@ -1384,8 +1384,8 @@ fn workspaces(body: &gtk::Box, t: &toml::Table) {
+ /// each has corners of its own, picked above the picture.
+ fn corners_picker(card: &gtk::Box, t: &toml::Table) {
+     use kit::corners::{self, Corner, Panel};
+-    const PANELS: [(Panel, &str); 3] = [(Panel::None, "Nothing"), (Panel::Workspaces, "Workspaces"), (Panel::Control, "Control Center")];
+-    let name_of = |panel: Panel| PANELS.iter().find(|p| p.0 == panel).map_or("Nothing", |p| p.1);
++    // niri has no desktop to show.
++    let niri = kit::wm::which() == kit::wm::Wm::Niri;
+     let screens: Vec<String> = kit::screens::all().iter().filter_map(|m| m.connector().map(|c| c.to_string())).collect();
+     // One screen keeps the shared corners; with more, the one being set, the main one first.
+     let picked: Rc<std::cell::RefCell<Option<String>>> = Rc::default();
+@@ -1430,15 +1430,15 @@ fn corners_picker(card: &gtk::Box, t: &toml::Table) {
+         button.set_margin_end(10);
+         button.set_margin_top(10);
+         button.set_margin_bottom(10);
+-        let label = gtk::Label::new(Some(name_of(now[slot])));
++        let label = gtk::Label::new(Some(now[slot].label()));
+         button.set_child(Some(&label));
+         buttons.borrow_mut().push(label);
+         let pop = gtk::Popover::new();
+         pop.add_css_class("menu-pop");
+         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+         list.add_css_class("pop-menu");
+-        for (panel, name) in PANELS {
+-            let item = gtk::Button::with_label(name);
++        for panel in Panel::ALL.into_iter().filter(|&p| !(niri && p == Panel::Desktop)) {
++            let item = gtk::Button::with_label(panel.label());
+             item.add_css_class("pop-item");
+             if let Some(l) = item.child().and_downcast::<gtk::Label>() { l.set_xalign(0.0); }
+             let (buttons, pop, picked, read_now) = (buttons.clone(), pop.downgrade(), picked.clone(), read_now.clone());
+@@ -1452,7 +1452,7 @@ fn corners_picker(card: &gtk::Box, t: &toml::Table) {
+                 // A failed save shows what is really stored again.
+                 let shown = if saved { next } else { read_now(&prefs::read()) };
+                 for (label, panel) in buttons.borrow().iter().zip(shown) {
+-                    label.set_text(name_of(panel));
++                    label.set_text(panel.label());
+                 }
+                 if let Some(pop) = pop.upgrade() { pop.popdown(); }
+             });
+@@ -1470,7 +1470,7 @@ fn corners_picker(card: &gtk::Box, t: &toml::Table) {
+             *picked.borrow_mut() = Some(screens[i].clone());
+             let now = read_now(&prefs::read());
+             for (label, panel) in buttons.borrow().iter().zip(now) {
+-                label.set_text(name_of(panel));
++                label.set_text(panel.label());
+             }
+             true
+         }));
+diff --git a/crates/settings/src/keyboard.rs b/crates/settings/src/keyboard.rs
+index 2d2fa29..faccd2d 100644
+--- a/crates/settings/src/keyboard.rs
++++ b/crates/settings/src/keyboard.rs
+@@ -79,6 +79,9 @@ fn cheat_sheet(body: &gtk::Box) {
+     end.append(&open);
+     card.append(&row);
+     crate::desktop::toggle(&card, "select_window", "Open it as a window", "", crate::cheatsheet::AS_WINDOW, crate::prefs::get_bool(&crate::prefs::read(), crate::cheatsheet::AS_WINDOW, false));
++    if kit::setup::kind() == Some(kit::setup::Kind::Hyprland) {
++        crate::desktop::toggle(&card, "keyboard_command_key", "Hold Super for hints", "Shows what the keys do while Super is held", "hold_hints", crate::prefs::get_bool(&crate::prefs::read(), "hold_hints", true));
++    }
+     body.append(&card);
+ }
+ 
+diff --git a/crates/shell/src/appwindows.rs b/crates/shell/src/appwindows.rs
+new file mode 100644
+index 0000000..e95cc81
+--- /dev/null
++++ b/crates/shell/src/appwindows.rs
+@@ -0,0 +1,445 @@
++//! Every window of the focused app, from all workspaces, as pictures to pick from.
++
++use crate::app::App;
++use crate::compositor;
++use crate::draw::{self, Face};
++use crate::paint::Paint;
++use crate::winshot;
++use gtk::{cairo, gdk, gio, glib, graphene, pango, prelude::*};
++use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
++use kit::corners::{Corner, Panel};
++use kit::motion::{self, Tween};
++use std::cell::RefCell;
++use std::rc::Rc;
++
++const SIDE: f64 = 56.0;
++const TOP: f64 = 112.0;
++const GAP: f64 = 32.0;
++const CAPTION: f64 = 52.0;
++/// The widest a picture gets, as a part of the screen.
++const WIDEST: f64 = 0.46;
++const ICON: f64 = 96.0;
++
++struct Item {
++    id: u64,
++    title: String,
++    place: String,
++    /// Width over height.
++    aspect: f64,
++    icon: Option<gdk::Paintable>,
++    picture: Option<gdk::Texture>,
++}
++
++struct State {
++    app: Rc<App>,
++    window: gtk::Window,
++    paint: Paint,
++    open: bool,
++    name: String,
++    items: Vec<Item>,
++    selected: usize,
++    fade: Tween,
++    ticking: bool,
++}
++
++type Shared = Rc<RefCell<State>>;
++
++thread_local! {
++    static ONE: RefCell<Option<Shared>> = const { RefCell::new(None) };
++}
++
++/// Where each picture goes (x, y, w, h) in a `w` × `h` area, and the number of columns: the
++/// column count that makes the pictures largest, no picture wider than `widest`, each with room
++/// for its caption below.
++fn layout(aspects: &[f64], w: f64, h: f64, widest: f64) -> (Vec<(f64, f64, f64, f64)>, usize) {
++    let n = aspects.len();
++    let sizes = |cols: usize| -> Vec<(f64, f64)> {
++        let rows = n.div_ceil(cols);
++        let bw = ((w - GAP * (cols - 1) as f64) / cols as f64).min(widest).max(1.0);
++        let bh = ((h - GAP * (rows - 1) as f64) / rows as f64 - CAPTION).max(1.0);
++        aspects.iter().map(|a| { let pw = bw.min(bh * a); (pw, pw / a) }).collect()
++    };
++    let area = |cols: usize| sizes(cols).iter().map(|(w, h)| w * h).sum::<f64>();
++    let Some(cols) = (1..=n).max_by(|&a, &b| area(a).total_cmp(&area(b))) else { return (Vec::new(), 1) };
++    let sizes = sizes(cols);
++    let rows = n.div_ceil(cols);
++    // Cells as wide as the widest picture, and rows as tall as their tallest.
++    let cell = sizes.iter().map(|s| s.0).fold(0.0, f64::max).max(200.0).min((w - GAP * (cols - 1) as f64) / cols as f64);
++    let tall: Vec<f64> = sizes.chunks(cols).map(|r| r.iter().map(|s| s.1).fold(0.0, f64::max)).collect();
++    let mut y = (h - tall.iter().sum::<f64>() - rows as f64 * CAPTION - (rows - 1) as f64 * GAP).max(0.0) / 2.0;
++    let mut out = Vec::with_capacity(n);
++    for (row, line) in sizes.chunks(cols).enumerate() {
++        let x = (w - line.len() as f64 * cell - (line.len() - 1) as f64 * GAP) / 2.0;
++        for (i, &(pw, ph)) in line.iter().enumerate() {
++            out.push(((x + i as f64 * (cell + GAP) + (cell - pw) / 2.0).round(), (y + tall[row] - ph).round(), pw.round(), ph.round()));
++        }
++        y += tall[row] + CAPTION + GAP;
++    }
++    (out, cols)
++}
++
++/// The item an arrow key goes to from `at`, by `dx` columns or `dy` rows.
++fn arrow(at: usize, n: usize, cols: usize, (dx, dy): (i64, i64)) -> usize {
++    let to = at as i64 + dx + dy * cols as i64;
++    if to >= 0 && (to as usize) < n {
++        to as usize
++    } else if dy > 0 && at / cols < n.saturating_sub(1) / cols {
++        n - 1
++    } else {
++        at
++    }
++}
++
++pub fn toggle(app: &Rc<App>) {
++    let open = ONE.with(|one| one.borrow().as_ref().filter(|st| st.borrow().open).cloned());
++    match open {
++        Some(st) => close(&st),
++        None => show(app),
++    }
++}
++
++fn show(app: &Rc<App>) {
++    // Asked before our own window takes the keyboard.
++    let mut windows = kit::wm::windows();
++    let active = kit::wm::active_window_id();
++    let focused = windows.iter().find(|w| Some(w.id) == active).map(|w| w.app_id.clone()).filter(|a| !a.is_empty());
++    if let Some(app_id) = &focused {
++        windows.retain(|w| &w.app_id == app_id);
++    }
++    let name = match &focused {
++        _ if windows.is_empty() => "No windows open".into(),
++        Some(app_id) => app.apps.display_name(app_id),
++        None => "All windows".into(),
++    };
++    let spaces = kit::wm::workspaces();
++    let desktop = kit::wm::desktop_windows();
++    let output = compositor::focused_output();
++    let monitor = crate::screens::for_output(output.as_deref());
++    if let Some(old) = ONE.with(|one| one.borrow_mut().take()) {
++        let window = old.borrow().window.clone();
++        window.destroy();
++    }
++    let window = gtk::Window::new();
++    window.init_layer_shell();
++    window.set_layer(Layer::Overlay);
++    window.set_namespace(Some("digit-appwindows"));
++    for e in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
++        window.set_anchor(e, true);
++    }
++    window.set_exclusive_zone(-1);
++    window.set_keyboard_mode(KeyboardMode::Exclusive);
++    window.set_monitor(monitor.as_ref());
++    window.add_css_class("digit");
++    let paint = Paint::new(1, 1);
++    paint.set_hexpand(true);
++    paint.set_vexpand(true);
++    window.set_child(Some(&paint));
++    let scale = monitor.as_ref().map_or(1, |m| m.scale_factor()).max(1);
++    let items = windows
++        .iter()
++        .map(|w| Item {
++            id: w.id,
++            title: w.title.clone(),
++            place: match spaces.iter().find(|s| s.id == w.space) {
++                Some(s) => format!("Workspace {}", s.idx),
++                None if desktop.contains(&w.id) => "Desktop".into(),
++                None => "Scratchpad".into(),
++            },
++            aspect: w.rect.filter(|r| r.2 > 0.0 && r.3 > 0.0).map_or(1.6, |r| r.2 / r.3),
++            icon: draw::app_icon(&app.apps, &w.app_id, ICON as i32, scale),
++            picture: None,
++        })
++        .collect();
++    let mut fade = Tween::still(0.0);
++    if motion::reduced() {
++        fade.set(1.0);
++    } else {
++        fade.go(1.0, glib::monotonic_time(), 200, motion::STANDARD);
++    }
++    let st = Rc::new(RefCell::new(State { app: app.clone(), window: window.clone(), paint: paint.clone(), open: true, name, items, selected: 0, fade, ticking: false }));
++    wire(&st, &window, &paint);
++    ONE.with(|one| *one.borrow_mut() = Some(st.clone()));
++    // A corner that opens this stays reachable beneath, so going back to it closes again.
++    if let Some(geo) = monitor.as_ref().map(|m| m.geometry()) {
++        let assigned = app.prefs.borrow().corners_on(output.as_deref().unwrap_or_default());
++        window.connect_map(move |w| {
++            let Some(surface) = w.surface() else { return };
++            let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(0, 0, geo.width(), geo.height()));
++            for (corner, panel) in Corner::ALL.into_iter().zip(assigned) {
++                if panel == Panel::Windows {
++                    let x = if corner.is_left() { 0 } else { geo.width() - 2 };
++                    let y = if corner.is_top() { 0 } else { geo.height() - 2 };
++                    let _ = region.subtract_rectangle(&cairo::RectangleInt::new(x, y, 2, 2));
++                }
++            }
++            surface.set_input_region(Some(&region));
++        });
++    }
++    window.present();
++    kick(&st);
++    let pictures = winshot::capture(windows.into_iter().map(|w| winshot::Want { id: w.id, app_id: w.app_id, title: w.title }).collect());
++    let weak = Rc::downgrade(&st);
++    glib::spawn_future_local(async move {
++        while let Ok(p) = pictures.recv().await {
++            let Some(st) = weak.upgrade() else { return };
++            let mut s = st.borrow_mut();
++            let texture = gdk::MemoryTexture::new(p.w, p.h, p.format, &glib::Bytes::from_owned(p.data), p.w as usize * 4);
++            if let Some(item) = s.items.iter_mut().find(|i| i.id == p.id) {
++                item.aspect = p.w as f64 / p.h as f64;
++                item.picture = Some(texture.upcast());
++                s.paint.queue_draw();
++            }
++        }
++    });
++}
++
++fn wire(st: &Shared, window: &gtk::Window, paint: &Paint) {
++    let weak = Rc::downgrade(st);
++    paint.on_draw(move |s| {
++        if let Some(st) = weak.upgrade()
++            && let Ok(st) = st.try_borrow()
++        {
++            st.draw(s);
++        }
++    });
++    let keys = gtk::EventControllerKey::new();
++    let weak = Rc::downgrade(st);
++    keys.connect_key_pressed(move |_, key, _, _| {
++        let Some(st) = weak.upgrade() else { return glib::Propagation::Proceed };
++        let by = match key {
++            gdk::Key::Left | gdk::Key::ISO_Left_Tab => (-1, 0),
++            gdk::Key::Right | gdk::Key::Tab => (1, 0),
++            gdk::Key::Up => (0, -1),
++            gdk::Key::Down => (0, 1),
++            gdk::Key::Escape => {
++                close(&st);
++                return glib::Propagation::Stop;
++            }
++            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
++                commit(&st);
++                return glib::Propagation::Stop;
++            }
++            _ => return glib::Propagation::Proceed,
++        };
++        let to = {
++            let s = st.borrow();
++            arrow(s.selected, s.items.len(), s.places().1, by)
++        };
++        select(&st, to);
++        glib::Propagation::Stop
++    });
++    window.add_controller(keys);
++    let pointer = gtk::EventControllerMotion::new();
++    let weak = Rc::downgrade(st);
++    pointer.connect_motion(move |_, x, y| {
++        let Some(st) = weak.upgrade() else { return };
++        let at = st.borrow().at(x, y);
++        st.borrow().paint.set_cursor_from_name(at.map(|_| "pointer"));
++        if let Some(i) = at {
++            select(&st, i);
++        }
++    });
++    paint.add_controller(pointer);
++    let click = gtk::GestureClick::new();
++    let weak = Rc::downgrade(st);
++    click.connect_released(move |_, _, x, y| {
++        let Some(st) = weak.upgrade() else { return };
++        let at = st.borrow().at(x, y);
++        match at {
++            Some(i) => {
++                select(&st, i);
++                commit(&st);
++            }
++            None => close(&st),
++        }
++    });
++    paint.add_controller(click);
++}
++
++fn select(st: &Shared, i: usize) {
++    let mut s = st.borrow_mut();
++    if s.open && i != s.selected && i < s.items.len() {
++        s.selected = i;
++        s.paint.queue_draw();
++    }
++}
++
++fn commit(st: &Shared) {
++    let id = {
++        let s = st.borrow();
++        if !s.open {
++            return;
++        }
++        s.items.get(s.selected).map(|i| i.id)
++    };
++    if id.is_some() {
++        compositor::hold_focus();
++    }
++    close(st);
++    if let Some(id) = id {
++        glib::spawn_future_local(async move {
++            let _ = gio::spawn_blocking(move || compositor::focus_after_panel(id)).await;
++        });
++    }
++}
++
++fn close(st: &Shared) {
++    {
++        let mut s = st.borrow_mut();
++        if !s.open {
++            return;
++        }
++        s.open = false;
++        if motion::reduced() {
++            s.fade.set(0.0);
++        } else {
++            s.fade.go(0.0, glib::monotonic_time(), 130, motion::FAST_EFFECTS);
++        }
++        s.window.set_keyboard_mode(KeyboardMode::None);
++        if let Some(surface) = s.window.surface() {
++            surface.set_input_region(Some(&cairo::Region::create()));
++        }
++    }
++    kick(st);
++}
++
++fn kick(st: &Shared) {
++    let paint = {
++        let mut s = st.borrow_mut();
++        if s.ticking {
++            return;
++        }
++        s.ticking = true;
++        s.paint.clone()
++    };
++    let weak = Rc::downgrade(st);
++    paint.add_tick_callback(move |w, clock| {
++        let Some(st) = weak.upgrade() else { return glib::ControlFlow::Break };
++        let Ok(mut s) = st.try_borrow_mut() else { return glib::ControlFlow::Continue };
++        w.queue_draw();
++        if !s.fade.settled(clock.frame_time()) {
++            return glib::ControlFlow::Continue;
++        }
++        s.ticking = false;
++        if !s.open {
++            let window = s.window.clone();
++            s.items.clear();
++            draw::forget(&s.paint);
++            drop(s);
++            window.set_visible(false);
++            // Not from inside its own tick.
++            glib::idle_add_local_once(move || {
++                let gone = ONE.with(|one| one.borrow_mut().take_if(|st| st.try_borrow().is_ok_and(|s| !s.open && s.window == window)));
++                window.destroy();
++                drop(gone);
++                App::trim();
++            });
++        }
++        glib::ControlFlow::Break
++    });
++}
++
++impl State {
++    /// The room kept below the pictures: the dock shows through there.
++    fn bottom(&self) -> f64 {
++        let output = self.window.monitor().map(|m| kit::screens::name(&m)).unwrap_or_default();
++        SIDE.max(f64::from(crate::dock::room(&output)[2]) + 16.0)
++    }
++
++    fn places(&self) -> (Vec<(f64, f64, f64, f64)>, usize) {
++        let (w, h) = (self.paint.width() as f64, self.paint.height() as f64);
++        let aspects: Vec<f64> = self.items.iter().map(|i| i.aspect).collect();
++        let (mut places, cols) = layout(&aspects, w - 2.0 * SIDE, h - TOP - self.bottom(), w * WIDEST);
++        for p in &mut places {
++            (p.0, p.1) = (p.0 + SIDE, p.1 + TOP);
++        }
++        (places, cols)
++    }
++
++    fn at(&self, x: f64, y: f64) -> Option<usize> {
++        self.places().0.iter().position(|&(px, py, w, h)| x >= px && x <= px + w && y >= py && y <= py + h + CAPTION)
++    }
++
++    fn draw(&self, s: &gtk::Snapshot) {
++        let now = self.paint.frame_clock().map(|c| c.frame_time()).unwrap_or_else(glib::monotonic_time);
++        let fade = self.fade.value(now).clamp(0.0, 1.0);
++        let (w, h) = (self.paint.width() as f64, self.paint.height() as f64);
++        if fade < 0.003 {
++            return;
++        }
++        let pal = self.app.palette_at(now);
++        let cfg = &self.app.cfg;
++        let center = pango::Alignment::Center;
++        s.push_opacity(fade);
++        draw::fill(s, &draw::round(0.0, 0.0, w, h, 0.0), pal.body.alpha(0.82));
++        let title = if self.items.is_empty() { h / 2.0 } else { TOP / 2.0 + 8.0 };
++        draw::text(s, &self.paint, cfg, &self.name, 28.0, Face::Text(650), pal.ink_main, SIDE, title, w - 2.0 * SIDE, center);
++        let radius = 14.0 * self.app.round();
++        for (i, (item, (x, y, pw, ph))) in self.items.iter().zip(self.places().0).enumerate() {
++            let shape = draw::round(x, y, pw, ph, radius);
++            s.push_rounded_clip(&shape);
++            match &item.picture {
++                Some(t) => s.append_texture(t, &graphene::Rect::new(x as f32, y as f32, pw as f32, ph as f32)),
++                None => {
++                    draw::fill(s, &shape, pal.body.alpha(1.0).mix(pal.ink_main, 0.08));
++                    let size = ICON.min(pw).min(ph);
++                    let (ix, iy) = ((x + (pw - size) / 2.0).round(), (y + (ph - size) / 2.0).round());
++                    match &item.icon {
++                        Some(p) => draw::paintable(s, p, ix, iy, size),
++                        None => draw::monogram(s, &self.paint, cfg, &self.name, ix, iy, size, pal.raised, pal.ink_main),
++                    }
++                }
++            }
++            s.pop();
++            if i == self.selected {
++                let ring = draw::round(x - 4.0, y - 4.0, pw + 8.0, ph + 8.0, radius + 4.0);
++                s.append_border(&ring, &[2.0; 4], &[pal.ink_main.rgba(); 4]);
++            }
++            let cw = pw.max(200.0);
++            let cx = x + (pw - cw) / 2.0;
++            draw::text(s, &self.paint, cfg, &item.title, 13.0, Face::Text(520), pal.ink_main, cx, y + ph + 18.0, cw, center);
++            draw::text(s, &self.paint, cfg, &item.place, 12.0, Face::Text(450), pal.ink_meta, cx, y + ph + 37.0, cw, center);
++        }
++        s.pop();
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn pictures_fit_the_area_without_overlapping_and_keep_their_shape() {
++        for n in 1..=12 {
++            let aspects: Vec<f64> = (0..n).map(|i| [1.6, 0.6, 2.4][i % 3]).collect();
++            let (places, cols) = layout(&aspects, 1800.0, 900.0, 880.0);
++            assert_eq!(places.len(), n);
++            assert!(cols >= 1 && cols <= n);
++            for (i, &(x, y, w, h)) in places.iter().enumerate() {
++                assert!(x >= 0.0 && y >= 0.0 && x + w <= 1801.0 && y + h + CAPTION <= 901.0, "{n}: {i}");
++                assert!(w <= 880.0 && (w / h - aspects[i]).abs() < 0.05);
++                for &(x2, y2, w2, h2) in &places[i + 1..] {
++                    assert!(x + w <= x2 || x2 + w2 <= x || y + h <= y2 || y2 + h2 <= y, "{n}: {i} overlaps");
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn the_column_count_makes_the_pictures_largest() {
++        assert_eq!(layout(&[1.6; 2], 1800.0, 900.0, 880.0).1, 2);
++        assert_eq!(layout(&[1.6; 4], 1800.0, 1000.0, 880.0).1, 2);
++        assert_eq!(layout(&[0.5; 4], 1800.0, 900.0, 880.0).1, 4);
++        assert!(layout(&[], 1800.0, 900.0, 880.0).0.is_empty());
++    }
++
++    #[test]
++    fn arrows_move_through_the_grid_and_stop_at_its_edges() {
++        assert_eq!(arrow(0, 5, 3, (-1, 0)), 0);
++        assert_eq!(arrow(2, 5, 3, (1, 0)), 3);
++        assert_eq!(arrow(1, 5, 3, (0, 1)), 4);
++        assert_eq!(arrow(2, 5, 3, (0, 1)), 4, "a short last row takes it at its end");
++        assert_eq!(arrow(4, 5, 3, (0, 1)), 4);
++        assert_eq!(arrow(4, 5, 3, (0, -1)), 1);
++    }
++}
+diff --git a/crates/shell/src/deskicons.rs b/crates/shell/src/deskicons.rs
+index 09d4712..67b1cb7 100644
+--- a/crates/shell/src/deskicons.rs
++++ b/crates/shell/src/deskicons.rs
+@@ -2179,11 +2179,12 @@ fn controllers(d: &Rc<RefCell<Desktop>>, paint: &Paint) {
+         if uris.is_empty() {
+             return false;
+         }
++        let keep = kit::drag::keeps(target.current_drop());
+         if let Some(folder) = folder {
+-            move_into(&d, uris, Vec::new(), folder);
++            move_into(&d, uris, Vec::new(), folder, keep);
+             return true;
+         }
+-        import_drop(&d, uris, (x, y), false, false, |_| {});
++        import_drop(&d, uris, (x, y), keep, false, |_| {});
+         true
+     });
+     paint.add_controller(target);
+diff --git a/crates/shell/src/deskicons/drag.rs b/crates/shell/src/deskicons/drag.rs
+index d82c716..e82b3cd 100644
+--- a/crates/shell/src/deskicons/drag.rs
++++ b/crates/shell/src/deskicons/drag.rs
+@@ -606,7 +606,7 @@ pub(super) fn drop_into(target: &Rc<RefCell<Desktop>>, source: &Rc<RefCell<Deskt
+     target.borrow_mut().pointer_down = false;
+     clear_drag_surfaces(source);
+     let uris = files.iter().map(|(_, path)| gio::File::for_path(path).uri().to_string()).collect();
+-    move_into(target, uris, files, folder);
++    move_into(target, uris, files, folder, false);
+ }
+ 
+ /// Lets go of `d`'s own icons on it: into the folder there, or to that spot.
+diff --git a/crates/shell/src/deskicons/import.rs b/crates/shell/src/deskicons/import.rs
+index ac0ded5..84fb3b9 100644
+--- a/crates/shell/src/deskicons/import.rs
++++ b/crates/shell/src/deskicons/import.rs
+@@ -253,8 +253,8 @@ pub(super) fn move_files(mut uris: Vec<String>, folder: &Path) -> (Vec<(PathBuf,
+ }
+ 
+ /// Files dropped on a folder on the desktop go into it. `icons`: those of them that are the
+-/// desktop's own, by name, hidden until they're gone.
+-pub(super) fn move_into(d: &Rc<RefCell<Desktop>>, uris: Vec<String>, icons: Vec<(String, PathBuf)>, folder: PathBuf) {
++/// desktop's own, by name, hidden until they're gone. `copy`: the originals stay (see kit::drag::KEEP).
++pub(super) fn move_into(d: &Rc<RefCell<Desktop>>, uris: Vec<String>, icons: Vec<(String, PathBuf)>, folder: PathBuf, copy: bool) {
+     let (weak, shared, app) = {
+         let state = d.borrow();
+         (Rc::downgrade(d), state.shared.clone(), state.app.clone())
+@@ -265,7 +265,12 @@ pub(super) fn move_into(d: &Rc<RefCell<Desktop>>, uris: Vec<String>, icons: Vec<
+         let kept: Vec<String> = icons.iter().map(|(name, _)| name.clone()).collect();
+         let own = icons.clone();
+         let (moved, errors, left) = gio::spawn_blocking(move || {
+-            let (moved, errors) = move_files(uris, &folder);
++            let (moved, errors) = if copy {
++                let plans = plan_imports(uris, &folder, BTreeSet::new(), true, false);
++                (Vec::new(), plans.iter().filter_map(|p| import(&gio::File::for_uri(&p.uri), &p.dest, true, false).err()).collect())
++            } else {
++                move_files(uris, &folder)
++            };
+             // Still here: it failed, or was copied to another drive.
+             let left = icons.into_iter().filter(|(_, path)| path.symlink_metadata().is_ok()).map(|(name, _)| name).collect();
+             (moved, errors, left)
+@@ -276,7 +281,7 @@ pub(super) fn move_into(d: &Rc<RefCell<Desktop>>, uris: Vec<String>, icons: Vec<
+             eprintln!("digit: desktop move into a folder: {e}");
+         }
+         if !errors.is_empty() && let Some(app) = app.upgrade() {
+-            app.request(crate::app::Peek::Note { text: format!("Couldn't move everything into {name}") });
++            app.request(crate::app::Peek::Note { text: format!("Couldn't {} everything into {name}", if copy { "copy" } else { "move" }) });
+         }
+         shared.borrow_mut().moved_out.retain(|n| !left.contains(n));
+         let external_move = own.is_empty() && !moved.is_empty();
+diff --git a/crates/shell/src/dock.rs b/crates/shell/src/dock.rs
+index e15c95f..a3d769c 100644
+--- a/crates/shell/src/dock.rs
++++ b/crates/shell/src/dock.rs
+@@ -6,7 +6,7 @@ use crate::paint::Paint;
+ use gtk::{cairo, gdk, gio, glib, graphene, gsk, pango, prelude::*};
+ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+ use kit::motion::{self, Part, Tween};
+-use std::cell::{OnceCell, RefCell};
++use std::cell::{Cell, OnceCell, RefCell};
+ use std::collections::HashMap;
+ use std::rc::Rc;
+ use std::time::Duration;
+@@ -563,6 +563,8 @@ fn trigger(app: &Rc<App>, monitor: &gdk::Monitor, side: Side) -> gtk::Window {
+     let probe = w.clone();
+     let corner_app = weak.clone();
+     let corner_out = output.clone();
++    let visited = Rc::new(Cell::new(None));
++    let visit = visited.clone();
+     let check = move |x: f64, y: f64| {
+         use kit::corners::Corner;
+         let corner = match side {
+@@ -574,7 +576,8 @@ fn trigger(app: &Rc<App>, monitor: &gdk::Monitor, side: Side) -> gtk::Window {
+             Side::Right if y >= probe.height() as f64 - 3.0 => Some(Corner::BottomRight),
+             _ => None,
+         };
+-        corner.is_some_and(|corner| corner_app.upgrade().is_some_and(|app| crate::panel_corner::activate(&app, &corner_out, corner)))
++        let was = visit.replace(corner);
++        corner.is_some_and(|corner| was == Some(corner) || corner_app.upgrade().is_some_and(|app| crate::panel_corner::activate(&app, &corner_out, corner)))
+     };
+     let near = check.clone();
+     motion.connect_motion(move |_, x, y| {
+@@ -616,7 +619,10 @@ fn trigger(app: &Rc<App>, monitor: &gdk::Monitor, side: Side) -> gtk::Window {
+         });
+     });
+     let flag = inside;
+-    motion.connect_leave(move |_| flag.set(flag.get() + 1));
++    motion.connect_leave(move |_| {
++        visited.set(None);
++        flag.set(flag.get() + 1);
++    });
+     paint.add_controller(motion);
+     // A file dragged to the edge brings a hidden dock out, so it can be dropped on the Trash.
+     let dnd = gtk::DropControllerMotion::new();
+diff --git a/crates/shell/src/dock/stack.rs b/crates/shell/src/dock/stack.rs
+index 84d76d0..6603f3a 100644
+--- a/crates/shell/src/dock/stack.rs
++++ b/crates/shell/src/dock/stack.rs
+@@ -148,6 +148,64 @@ enum Slot {
+     More,
+ }
+ 
++/// The file a drag may take from `at`: not the "Open in Files" row, nor a fan that is folding.
++fn draggable(at: Option<Slot>, folding: bool) -> Option<usize> {
++    match at {
++        Some(Slot::File(k)) if !folding => Some(k),
++        _ => None,
++    }
++}
++
++/// The picture under the pointer while a file is dragged: the entry's own, at tile size.
++fn drag_icon(p: &gdk::Paintable) -> Option<gdk::Paintable> {
++    let s = gtk::Snapshot::new();
++    fit(&s, p, TILE / 2.0, TILE / 2.0, TILE);
++    s.to_paintable(Some(&graphene::Size::new(TILE as f32, TILE as f32)))
++}
++
++/// Dragging a file out. The surface a drag began on has to live until the drag ends, so the fan
++/// folds away and stops blocking the screen but its window is only destroyed afterwards.
++fn wire_drag(stack: &Rc<RefCell<Stack>>, paint: &Paint) {
++    let source = gtk::DragSource::new();
++    source.set_actions(gdk::DragAction::COPY);
++    let picked = Rc::new(std::cell::Cell::new(0));
++    let (weak, file) = (Rc::downgrade(stack), picked.clone());
++    source.connect_prepare(move |_, x, y| {
++        let m = weak.upgrade()?;
++        let m = m.borrow();
++        let k = draggable(m.at(x, y).map(|i| m.slot_kind(i)), m.closing.is_some())?;
++        file.set(k);
++        let uri = m.entries[k].uri.as_str();
++        let list = gdk::FileList::from_array(&[gio::File::for_uri(uri)]);
++        Some(gdk::ContentProvider::new_union(&[
++            gdk::ContentProvider::for_value(&list.to_value()),
++            gdk::ContentProvider::for_bytes("text/uri-list", &glib::Bytes::from_owned(format!("{uri}\r\n").into_bytes())),
++            gdk::ContentProvider::for_bytes(kit::drag::KEEP, &glib::Bytes::from_static(b"1")),
++        ]))
++    });
++    let held: Rc<RefCell<Option<Rc<RefCell<Stack>>>>> = Rc::default();
++    let (weak, keep) = (Rc::downgrade(stack), held.clone());
++    source.connect_drag_begin(move |_, drag| {
++        let Some(m) = weak.upgrade() else { return };
++        let icon = m.borrow().entries.get(picked.get()).and_then(|e| e.icon.as_ref()).and_then(drag_icon);
++        if let Some(icon) = icon {
++            kit::drag::set_icon(drag, &icon, ((TILE / 2.0) as i32, (TILE / 2.0) as i32));
++        }
++        *keep.borrow_mut() = Some(m.clone());
++        // Out of the slot: nothing else can close (and destroy) it now.
++        STACK.with(|s| s.borrow_mut().take_if(|c| Rc::ptr_eq(c, &m)));
++        m.borrow().window.set_keyboard_mode(KeyboardMode::None);
++        fold(m, false);
++    });
++    // Comes after a drop and after a cancel alike.
++    source.connect_drag_end(move |_, _, _| {
++        let Some(m) = held.borrow_mut().take() else { return };
++        let window = m.borrow().window.clone();
++        glib::idle_add_local_once(move || window.destroy());
++    });
++    paint.add_controller(source);
++}
++
+ /// Centre of slot `i` of `n` once fully open, and its tilt in degrees (the bottom fan leans right).
+ fn slot_at(side: Side, from: (f64, f64), size: f64, screen: (f64, f64), n: usize, i: usize) -> (f64, f64, f64) {
+     let (px, py) = from;
+@@ -402,6 +460,7 @@ fn show(st: &Shared, monitor: Option<gdk::Monitor>, from: ((f64, f64), f64), sid
+         }
+     });
+     paint.add_controller(motion);
++    wire_drag(&stack, &paint);
+     let click = gtk::GestureClick::new();
+     let weak = Rc::downgrade(&stack);
+     click.connect_pressed(move |_, _, x, y| {
+@@ -414,6 +473,10 @@ fn show(st: &Shared, monitor: Option<gdk::Monitor>, from: ((f64, f64), f64), sid
+     let weak = Rc::downgrade(&stack);
+     click.connect_released(move |_, _, x, y| {
+         let Some(m) = weak.upgrade() else { return };
++        // A release that ends a drag is not a click.
++        if m.borrow().closing.is_some() {
++            return;
++        }
+         let picked = {
+             let m = m.borrow();
+             m.at(x, y).map(|i| match m.slot_kind(i) {
+@@ -485,7 +548,13 @@ fn show(st: &Shared, monitor: Option<gdk::Monitor>, from: ((f64, f64), f64), sid
+ 
+ /// Folds the stack back into its icon, then removes it.
+ pub fn close_stack() {
+-    let Some(m) = STACK.with(|s| s.borrow_mut().take()) else { return };
++    if let Some(m) = STACK.with(|s| s.borrow_mut().take()) {
++        fold(m, true);
++    }
++}
++
++/// Lets go of the screen and the dock and plays the fan away; `destroy` also ends its window.
++fn fold(m: Rc<RefCell<Stack>>, destroy: bool) {
+     let (window, scrim, paint, dock) = {
+         let mut mm = m.borrow_mut();
+         mm.closing = Some(glib::monotonic_time());
+@@ -501,14 +570,20 @@ pub fn close_stack() {
+         super::settle(&st);
+     }
+     if motion::reduced() {
+-        window.destroy();
++        if destroy {
++            window.destroy();
++        } else {
++            paint.queue_draw();
++        }
+         return;
+     }
+     paint.add_tick_callback(move |w, _| {
+         w.queue_draw();
+         let done = m.borrow().closing.is_some_and(|t| glib::monotonic_time() - t >= (CLOSE * 1000.0) as i64);
+         if done {
+-            window.destroy();
++            if destroy {
++                window.destroy();
++            }
+             glib::ControlFlow::Break
+         } else {
+             glib::ControlFlow::Continue
+@@ -706,6 +781,14 @@ mod tests {
+         assert_eq!(gulp(GULP), 0.0);
+     }
+ 
++    #[test]
++    fn only_files_of_an_open_fan_can_be_dragged() {
++        assert_eq!(draggable(Some(Slot::File(2)), false), Some(2));
++        assert_eq!(draggable(Some(Slot::File(2)), true), None);
++        assert_eq!(draggable(Some(Slot::More), false), None);
++        assert_eq!(draggable(None, false), None);
++    }
++
+     #[test]
+     fn flights_start_and_end_on_their_points_and_rise_between() {
+         let (from, to) = ((100.0, 500.0), (900.0, 1040.0));
+diff --git a/crates/shell/src/hints.rs b/crates/shell/src/hints.rs
+new file mode 100644
+index 0000000..51a8dcc
+--- /dev/null
++++ b/crates/shell/src/hints.rs
+@@ -0,0 +1,459 @@
++//! Holding Super shows what the keys do: a card of shortcuts, how to reach the windows beside
++//! the focused one, and what the hot corners and the notch open. It takes no input.
++
++use crate::app::App;
++use crate::config::Dock;
++use crate::draw::{self, Face};
++use crate::paint::Paint;
++use gtk::{cairo, gio, glib, pango, prelude::*};
++use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
++use kit::corners::{Corner, Panel};
++use kit::keybinds;
++use kit::motion::{self, Tween};
++use std::cell::{Cell, RefCell};
++use std::rc::Rc;
++use std::time::{Duration, Instant};
++
++/// The longest the hints stay, should the release of Super never arrive.
++const LIMIT: Duration = Duration::from_secs(20);
++/// How long the pointer has to stay put before the hints come.
++const REST: Duration = Duration::from_millis(80);
++const COLUMNS: usize = 3;
++const INSET: f64 = 14.0;
++
++/// x, y, width and height.
++type Rect = (f64, f64, f64, f64);
++
++/// The directions as [`neighbours`] orders them, each with its shortcut and arrow.
++const WAYS: [(&str, &str); 4] = [("focus-left", "arrow_back"), ("focus-right", "arrow_forward"), ("focus-up", "arrow_upward"), ("focus-down", "arrow_downward")];
++
++struct Seen {
++    output: Option<String>,
++    outputs: Vec<kit::wm::Output>,
++    windows: Vec<kit::wm::Win>,
++    spaces: Vec<kit::wm::Ws>,
++}
++
++/// A chip over a window: its centre on the screen, and an arrow or the app's name.
++struct Chip {
++    at: (f64, f64),
++    mark: String,
++    keys: String,
++    focused: bool,
++}
++
++struct State {
++    app: Rc<App>,
++    window: gtk::Window,
++    paint: Paint,
++    open: bool,
++    fade: Tween,
++    keys: Vec<(String, &'static str)>,
++    chips: Vec<Chip>,
++    corners: Vec<(Corner, &'static str)>,
++    notch: Option<String>,
++    /// The menu bar's height, and how far up the card stands.
++    top: f64,
++    bottom: f64,
++}
++
++type Shared = Rc<RefCell<State>>;
++
++thread_local! {
++    static ONE: RefCell<Option<Shared>> = const { RefCell::new(None) };
++    /// Counts every show and hide, so a show that is still reading gives way to a later hide.
++    static ASKED: Cell<u64> = const { Cell::new(0) };
++}
++
++fn ask() -> u64 {
++    ASKED.set(ASKED.get() + 1);
++    ASKED.get()
++}
++
++fn locked() -> bool {
++    crate::lock::active() || crate::lock::confirmed()
++}
++
++pub fn show(app: &Rc<App>) {
++    if locked() {
++        return;
++    }
++    let asked = ask();
++    let app = app.clone();
++    glib::spawn_future_local(async move {
++        let read = || Seen { output: kit::wm::focused_output(), outputs: kit::wm::outputs(), windows: kit::wm::windows(), spaces: kit::wm::workspaces() };
++        // A moving pointer may be dragging a window with Super held: the hints wait for it to rest.
++        let mut at = None;
++        loop {
++            let Ok((seen, now)) = gio::spawn_blocking(move || (read(), pointer())).await else { return };
++            if ASKED.get() != asked || locked() {
++                return;
++            }
++            if now.is_none() || at == Some(now) {
++                open(&app, seen, asked);
++                return;
++            }
++            at = Some(now);
++            glib::timeout_future(REST).await;
++        }
++    });
++}
++
++fn pointer() -> Option<(i64, i64)> {
++    let (x, y) = kit::wm::pointer_on(&kit::wm::focused_output()?)?;
++    Some((x as i64, y as i64))
++}
++
++/// Takes the hints away once a window moves or changes size under them: Super is being used.
++fn watch(windows: Vec<(u64, Option<Rect>)>, asked: u64) {
++    glib::spawn_future_local(async move {
++        while ASKED.get() == asked {
++            glib::timeout_future(Duration::from_millis(200)).await;
++            let Ok(now) = gio::spawn_blocking(|| rects(&kit::wm::windows())).await else { return };
++            if ASKED.get() == asked && now.iter().any(|(id, r)| windows.iter().any(|(i, was)| i == id && was != r)) {
++                hide();
++            }
++        }
++    });
++}
++
++fn rects(windows: &[kit::wm::Win]) -> Vec<(u64, Option<Rect>)> {
++    windows.iter().map(|w| (w.id, w.rect)).collect()
++}
++
++pub fn hide() {
++    ask();
++    let Some(st) = ONE.with(|one| one.borrow().clone()) else { return };
++    {
++        let mut s = st.borrow_mut();
++        if !s.open {
++            return;
++        }
++        s.open = false;
++        s.fade.go(0.0, glib::monotonic_time(), 130, motion::FAST_EFFECTS);
++    }
++    kick(&st);
++}
++
++fn open(app: &Rc<App>, seen: Seen, asked: u64) {
++    let Some(monitor) = crate::screens::for_output(seen.output.as_deref()) else { return };
++    let name = kit::screens::name(&monitor);
++    let size = monitor.geometry();
++    let origin = seen.outputs.iter().find(|o| o.name == name).map_or((size.x() as f64, size.y() as f64), |o| (o.x, o.y));
++    let room = crate::dock::room(&name);
++    let prefs = app.prefs.borrow();
++    let corners = Corner::ALL
++        .into_iter()
++        .zip(prefs.corners_on(&name))
++        .filter(|(_, p)| *p != Panel::None && (*p != Panel::Workspaces || app.cfg.outputs.is_empty() || app.cfg.outputs.contains(&name)))
++        .map(|(c, p)| (c, p.label()))
++        .collect();
++    drop(prefs);
++    let notch = app.notches.borrow().iter().any(|n| n.output() == name).then(|| keybinds::shown("notch")).flatten();
++
++    if let Some(old) = ONE.with(|one| one.borrow_mut().take()) {
++        destroy(&old);
++    }
++    let window = gtk::Window::new();
++    window.init_layer_shell();
++    window.set_layer(Layer::Overlay);
++    window.set_namespace(Some("digit-hints"));
++    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
++        window.set_anchor(edge, true);
++    }
++    window.set_exclusive_zone(-1);
++    window.set_keyboard_mode(KeyboardMode::None);
++    window.set_monitor(Some(&monitor));
++    window.add_css_class("digit");
++    window.connect_map(|w| {
++        if let Some(surface) = w.surface() {
++            surface.set_input_region(Some(&cairo::Region::create()));
++        }
++    });
++    let paint = Paint::new(1, 1);
++    paint.set_hexpand(true);
++    paint.set_vexpand(true);
++    window.set_child(Some(&paint));
++    let mut fade = Tween::still(0.0);
++    fade.go(1.0, glib::monotonic_time(), 160, motion::STANDARD);
++    let st = Rc::new(RefCell::new(State {
++        app: app.clone(),
++        window: window.clone(),
++        paint: paint.clone(),
++        open: true,
++        fade,
++        keys: shortcuts(),
++        chips: chips(app, &seen, &name, origin, (size.width() as f64, size.height() as f64)),
++        corners,
++        notch,
++        top: f64::from(if app.dock() == Dock::Screen { app.reserve() } else { app.cfg.bar_height }.max(0)),
++        bottom: f64::from((room[2] + 16).max(96)),
++    }));
++    let weak = Rc::downgrade(&st);
++    paint.on_draw(move |s| {
++        if let Some(st) = weak.upgrade() {
++            if let Ok(st) = st.try_borrow() {
++                st.draw(s);
++            }
++        }
++    });
++    ONE.with(|one| *one.borrow_mut() = Some(st.clone()));
++    window.present();
++    kick(&st);
++    watch(rects(&seen.windows), asked);
++    let since = Instant::now();
++    glib::timeout_add_local(Duration::from_millis(250), move || {
++        if ASKED.get() != asked {
++            return glib::ControlFlow::Break;
++        }
++        if locked() || since.elapsed() >= LIMIT {
++            hide();
++            return glib::ControlFlow::Break;
++        }
++        glib::ControlFlow::Continue
++    });
++}
++
++/// Draws while the fade runs; once faded out, the window goes.
++fn kick(st: &Shared) {
++    let paint = st.borrow().paint.clone();
++    let weak = Rc::downgrade(st);
++    paint.add_tick_callback(move |w, clock| {
++        let Some(st) = weak.upgrade() else { return glib::ControlFlow::Break };
++        let (settled, open) = {
++            let s = st.borrow();
++            (s.fade.settled(clock.frame_time()), s.open)
++        };
++        w.queue_draw();
++        if !settled {
++            return glib::ControlFlow::Continue;
++        }
++        if !open {
++            glib::idle_add_local_once(move || {
++                let gone = ONE.with(|one| one.borrow_mut().take_if(|now| Rc::ptr_eq(now, &st)));
++                if let Some(gone) = gone {
++                    destroy(&gone);
++                    App::trim();
++                }
++            });
++        }
++        glib::ControlFlow::Break
++    });
++}
++
++fn destroy(st: &Shared) {
++    let (window, paint) = {
++        let s = st.borrow();
++        (s.window.clone(), s.paint.clone())
++    };
++    draw::forget(&paint);
++    window.destroy();
++}
++
++/// The card's rows, with the keys as they are bound now; shortcuts turned off are left out.
++fn shortcuts() -> Vec<(String, &'static str)> {
++    let mut out: Vec<(String, &'static str)> = [
++        ("launcher", "Spotlight"),
++        ("spaces", "Workspaces"),
++        ("windows", "Switch windows"),
++        ("appgrid", "All apps"),
++        ("terminal", "Terminal"),
++        ("files", "Files"),
++        ("close", "Close window"),
++        ("float", "Float or tile"),
++        ("maximize", "Maximize"),
++        ("scratchpad", "Scratchpad"),
++        ("to-scratchpad", "Send to scratchpad"),
++        ("clipboard", "Clipboard"),
++        ("control", "Control Center"),
++        ("snap", "Screenshot"),
++        ("shortcuts", "All shortcuts"),
++    ]
++    .into_iter()
++    .filter_map(|(id, label)| Some((keybinds::shown(id)?, label)))
++    .collect();
++    let spaces = keybinds::spaces();
++    if !spaces.go_keys(1).is_empty() && !spaces.go_keys(9).is_empty() {
++        out.push((format!("{}…{}", keybinds::label(&spaces.go_keys(1)), keybinds::label(&spaces.keys[8])), "Go to workspace"));
++    }
++    for (id, label) in [("drag", "Move a window"), ("resize", "Resize a window")] {
++        if let Some(keys) = keybinds::shown(id) {
++            out.push((keys.replace("Left button", "drag").replace("Right button", "right-drag"), label));
++        }
++    }
++    out
++}
++
++/// A chip for the focused window of `output`'s workspace and for each tiled window one step
++/// from it.
++fn chips(app: &App, seen: &Seen, output: &str, origin: (f64, f64), screen: (f64, f64)) -> Vec<Chip> {
++    let Some(focused) = seen.windows.iter().find(|w| w.focused && !w.minimized && w.output == output) else { return Vec::new() };
++    let Some(rect) = focused.rect else { return Vec::new() };
++    let local = |r: Rect| (r.0 - origin.0, r.1 - origin.1, r.2, r.3);
++    let centre = |r: Rect| (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
++    let visible = |r: Rect| {
++        let (x, y) = centre(r);
++        x >= 0.0 && y >= 0.0 && x <= screen.0 && y <= screen.1
++    };
++    // A window of a special workspace has no number; it shows only while that covers the other.
++    let active = seen.spaces.iter().find(|s| s.active && s.output == output);
++    let special = focused.space == 0 && active.is_some_and(|s| s.covered);
++    if !special && active.is_some_and(|s| s.id != focused.space) {
++        return Vec::new();
++    }
++    let actions = [("close", "Close"), ("float", "Float"), ("fullscreen", "Fullscreen")];
++    let keys = actions.iter().filter_map(|(id, what)| Some(format!("{} {what}", keybinds::shown(id)?))).collect::<Vec<_>>().join("  ·  ");
++    let mut out = vec![Chip { at: centre(local(rect)), mark: app.apps.display_name(&focused.app_id), keys, focused: true }];
++    if special || focused.fullscreen {
++        return out;
++    }
++    let others: Vec<Rect> = seen
++        .windows
++        .iter()
++        .filter(|w| w.id != focused.id && !w.floating && !w.minimized && w.output == output && w.space == focused.space)
++        .filter_map(|w| w.rect.map(local))
++        .filter(|r| visible(*r))
++        .collect();
++    for (found, (id, arrow)) in neighbours(local(rect), &others).into_iter().zip(WAYS) {
++        if let (Some(i), Some(keys)) = (found, keybinds::shown(id)) {
++            out.push(Chip { at: centre(others[i]), mark: arrow.into(), keys, focused: false });
++        }
++    }
++    out
++}
++
++/// Which of `others` lies one step left, right, up and down of `a`, chosen as the focus
++/// shortcuts choose (digit-keybinds.lua's `nearest`): past `a`'s edge that way, sharing some of
++/// its side before not, then the nearest.
++fn neighbours(a: Rect, others: &[Rect]) -> [Option<usize>; 4] {
++    std::array::from_fn(|way| {
++        others
++            .iter()
++            .enumerate()
++            .filter_map(|(i, b)| {
++                let across = if way < 2 { (a.1 + a.3).min(b.1 + b.3) - a.1.max(b.1) } else { (a.0 + a.2).min(b.0 + b.2) - a.0.max(b.0) };
++                let ahead = match way {
++                    0 => a.0 - (b.0 + b.2 / 2.0),
++                    1 => b.0 + b.2 / 2.0 - (a.0 + a.2),
++                    2 => a.1 - (b.1 + b.3 / 2.0),
++                    _ => b.1 + b.3 / 2.0 - (a.1 + a.3),
++                };
++                (ahead > 0.0).then(|| (across <= 0.0, ahead + (-across).max(0.0), i))
++            })
++            .min_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)))
++            .map(|(_, _, i)| i)
++    })
++}
++
++impl State {
++    fn draw(&self, s: &gtk::Snapshot) {
++        let now = self.paint.frame_clock().map(|c| c.frame_time()).unwrap_or_else(glib::monotonic_time);
++        let fade = self.fade.value(now).clamp(0.0, 1.0);
++        let (w, h) = (self.paint.width() as f64, self.paint.height() as f64);
++        if fade < 0.003 || w < 2.0 {
++            return;
++        }
++        let pal = self.app.palette_at(now);
++        let cfg = &self.app.cfg;
++        let k = self.app.round();
++        let wide = |text: &str, px: f64, face: Face| draw::width(&self.paint, cfg, text, px, face).ceil();
++        let text = |text: &str, px: f64, face: Face, color, cx: f64, mid: f64| draw::centered(s, &self.paint, cfg, text, px, face, color, cx, mid);
++        let slab = |x: f64, y: f64, w: f64, h: f64, r: f64, color| draw::fill(s, &draw::round(x.round(), y.round(), w, h, r * k), color);
++        let cap = |key: &str| (wide(key, 12.0, Face::Text(560)) + 16.0).max(26.0);
++        let keycap = |key: &str, x: f64, mid: f64| {
++            let width = cap(key);
++            slab(x, mid - 12.0, width, 24.0, 8.0, pal.ink_main.alpha(0.12));
++            text(key, 12.0, Face::Text(560), pal.ink_main, x + width / 2.0, mid);
++        };
++        s.push_opacity(fade);
++        // What is behind steps back, and the chips stand off dark windows.
++        draw::fill(s, &draw::round(0.0, 0.0, w, h, 0.0), pal.body.alpha(0.4));
++        let chip_fill = pal.body.mix(pal.ink_main, 0.86);
++
++        // The card of shortcuts, each column as wide as its widest entry.
++        let widths: [(f64, f64); COLUMNS] = std::array::from_fn(|c| {
++            self.keys.iter().skip(c).step_by(COLUMNS).fold((0.0, 0.0), |(key, label), (keys, what)| (f64::max(key, cap(keys)), f64::max(label, wide(what, 13.0, Face::Text(450)))))
++        });
++        let cw = widths.iter().map(|(a, b)| a + 8.0 + b).sum::<f64>() + 28.0 * (COLUMNS - 1) as f64 + 32.0;
++        let ch = self.keys.len().div_ceil(COLUMNS) as f64 * 30.0 + 24.0;
++        let (cx, cy) = (((w - cw) / 2.0).round(), h - self.bottom - ch);
++        if !self.keys.is_empty() {
++            slab(cx, cy, cw, ch, 24.0, pal.body);
++            let mut x = cx + 16.0;
++            for (c, (key, label)) in widths.into_iter().enumerate() {
++                for (row, (keys, what)) in self.keys.iter().skip(c).step_by(COLUMNS).enumerate() {
++                    let mid = cy + 27.0 + row as f64 * 30.0;
++                    keycap(keys, x, mid);
++                    draw::text(s, &self.paint, cfg, what, 13.0, Face::Text(450), pal.ink_sec, x + key + 8.0, mid, label + 2.0, pango::Alignment::Left);
++                }
++                x += key + 8.0 + label + 28.0;
++            }
++        }
++
++        // Over the windows; one that would fall on the card stands just above it.
++        for chip in &self.chips {
++            let (width, height) = if chip.focused {
++                ((wide(&chip.mark, 15.0, Face::Text(600)).max(wide(&chip.keys, 12.0, Face::Text(500))) + 36.0).min(w - 2.0 * INSET), 60.0)
++            } else {
++                ((wide(&chip.keys, 12.0, Face::Text(560)) + 20.0).max(56.0), 84.0)
++            };
++            let x = chip.at.0 - width / 2.0;
++            let mut y = chip.at.1 - if chip.focused { height / 2.0 } else { 28.0 };
++            if x < cx + cw && x + width > cx && y < cy + ch && y + height > cy {
++                y = cy - height - 8.0;
++            }
++            if chip.focused {
++                slab(x, y, width, height, 20.0, pal.accent);
++                draw::text(s, &self.paint, cfg, &chip.mark, 15.0, Face::Text(600), pal.on_accent, x + 18.0, y + 20.0, width - 36.0, pango::Alignment::Center);
++                draw::text(s, &self.paint, cfg, &chip.keys, 12.0, Face::Text(500), pal.on_accent, x + 18.0, y + 41.0, width - 36.0, pango::Alignment::Center);
++            } else {
++                slab(chip.at.0 - 28.0, y, 56.0, 56.0, 18.0, chip_fill);
++                draw::icon(s, &self.paint, cfg, &chip.mark, 26.0, false, pal.ink_main, chip.at.0.round(), (y + 28.0).round());
++                slab(x, y + 60.0, width, 24.0, 12.0, chip_fill);
++                text(&chip.keys, 12.0, Face::Text(560), pal.ink_main, chip.at.0, y + 72.0);
++            }
++        }
++
++        for (corner, name) in &self.corners {
++            let width = wide(name, 12.5, Face::Text(560)) + 24.0;
++            let x = if corner.is_left() { INSET } else { w - INSET - width };
++            let y = if corner.is_top() { self.top + INSET } else { h - INSET - 30.0 };
++            slab(x, y, width, 30.0, 15.0, chip_fill);
++            text(name, 12.5, Face::Text(560), pal.ink_main, x + width / 2.0, y + 15.0);
++        }
++
++        if let Some(keys) = &self.notch {
++            let label = wide("Notch", 13.0, Face::Text(450));
++            let width = cap(keys) + label + 24.0;
++            let (x, y) = (((w - width) / 2.0).round(), self.top + 10.0);
++            slab(x, y, width, 34.0, 17.0, chip_fill);
++            keycap(keys, x + 6.0, y + 17.0);
++            draw::text(s, &self.paint, cfg, "Notch", 13.0, Face::Text(450), pal.ink_sec, x + cap(keys) + 14.0, y + 17.0, label + 2.0, pango::Alignment::Left);
++        }
++        s.pop();
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_grid_of_windows_has_one_neighbour_each_way_it_has_windows() {
++        let others = [(500.0, 0.0, 500.0, 500.0), (0.0, 500.0, 500.0, 500.0), (500.0, 500.0, 500.0, 500.0)];
++        assert_eq!(neighbours((0.0, 0.0, 500.0, 500.0), &others), [None, Some(0), None, Some(1)]);
++    }
++
++    #[test]
++    fn the_nearest_window_wins_and_one_alongside_beats_a_nearer_diagonal_one() {
++        let a = (0.0, 0.0, 300.0, 600.0);
++        assert_eq!(neighbours(a, &[(600.0, 0.0, 300.0, 600.0), (300.0, 0.0, 300.0, 600.0)])[1], Some(1));
++        assert_eq!(neighbours(a, &[(300.0, 700.0, 100.0, 100.0), (900.0, 0.0, 300.0, 600.0)])[1], Some(1));
++    }
++
++    #[test]
++    fn a_window_covered_by_the_focused_one_is_not_a_neighbour() {
++        assert_eq!(neighbours((0.0, 0.0, 1000.0, 1000.0), &[(0.0, 0.0, 500.0, 1000.0), (500.0, 0.0, 500.0, 1000.0)]), [None; 4]);
++        assert_eq!(neighbours((0.0, 0.0, 10.0, 10.0), &[]), [None; 4]);
++    }
++}
+diff --git a/crates/shell/src/ipc.rs b/crates/shell/src/ipc.rs
+index c45eb12..bdb5ce7 100644
+--- a/crates/shell/src/ipc.rs
++++ b/crates/shell/src/ipc.rs
+@@ -235,6 +235,17 @@ async fn handle(app: &Rc<App>, words: &[String]) -> String {
+                     crate::appgrid::toggle(app);
+                     "ok".into()
+                 }
++                "appwindows" => {
++                    crate::appwindows::toggle(app);
++                    "ok".into()
++                }
++                "show-desktop" => match focused_output().await {
++                    Some(output) if kit::wm::which() == kit::wm::Wm::Hyprland => {
++                        crate::panel_corner::show_desktop(output);
++                        "ok".into()
++                    }
++                    _ => "show-desktop needs Hyprland".into(),
++                },
+                 "control" => {
+                     crate::control::toggle(app);
+                     "ok".into()
+@@ -251,6 +262,14 @@ async fn handle(app: &Rc<App>, words: &[String]) -> String {
+                     crate::switcher::key(app, 1);
+                     "ok".into()
+                 }
++                "hints-on" => {
++                    crate::hints::show(app);
++                    "ok".into()
++                }
++                "hints-off" => {
++                    crate::hints::hide();
++                    "ok".into()
++                }
+                 "windows-back" => {
+                     crate::switcher::key(app, -1);
+                     "ok".into()
+diff --git a/crates/shell/src/main.rs b/crates/shell/src/main.rs
+index 3834bbb..3c67dac 100644
+--- a/crates/shell/src/main.rs
++++ b/crates/shell/src/main.rs
+@@ -1,6 +1,7 @@
+ mod alone;
+ mod app;
+ mod appgrid;
++mod appwindows;
+ mod appmenu;
+ mod apps;
+ mod art;
+@@ -39,6 +40,7 @@ mod free;
+ mod gamebar;
+ mod glide;
+ mod glow;
++mod hints;
+ mod gpu;
+ mod gsr;
+ mod hooks;
+@@ -99,6 +101,7 @@ mod theming;
+ mod tray;
+ mod wallpaper;
+ mod weather;
++mod winshot;
+ 
+ use app::App;
+ use gtk::{gdk, gio, glib, prelude::*};
+diff --git a/crates/shell/src/notch.rs b/crates/shell/src/notch.rs
+index 4a1cdfa..7f1dce7 100644
+--- a/crates/shell/src/notch.rs
++++ b/crates/shell/src/notch.rs
+@@ -1416,7 +1416,8 @@ impl View {
+     fn spaces(&self) -> (Vec<crate::compositor::Space>, usize) {
+         let all = self.app.spaces.borrow();
+         let list: Vec<_> = all.iter().filter(|s| s.output == self.output && (s.filled || s.active)).cloned().collect();
+-        let active = list.iter().position(|s| s.active).unwrap_or(0);
++        // None is while the desktop shows: past the end, so no dot is marked.
++        let active = list.iter().position(|s| s.active).unwrap_or(list.len());
+         (with_next(list, &all, &self.output), active)
+     }
+ 
+diff --git a/crates/shell/src/panel_corner.rs b/crates/shell/src/panel_corner.rs
+index 3b873f7..ad48367 100644
+--- a/crates/shell/src/panel_corner.rs
++++ b/crates/shell/src/panel_corner.rs
+@@ -11,6 +11,7 @@ use std::rc::Rc;
+ thread_local! {
+     /// The windows that answer at the edges of a screen, and which screen.
+     static EDGES: RefCell<Vec<(glib::WeakRef<gtk::Window>, String)>> = const { RefCell::new(Vec::new()) };
++    static FIRED: RefCell<Option<(String, Corner, i64)>> = const { RefCell::new(None) };
+ }
+ 
+ /// The layer for what answers at the edges of the screen `output`: over everything, but under a
+@@ -117,21 +118,43 @@ pub fn refresh(app: &App) {
+     }
+ }
+ 
++/// How long after a corner fired that coming into it again is ignored, in µs: what it opened can
++/// appear over its trigger, and the pointer then leaves and enters at once.
++const BOUNCE: i64 = 300_000;
++
++/// Whether `corner` of `output` may fire at `now`, noting that it did.
++fn fire(last: &mut Option<(String, Corner, i64)>, output: &str, corner: Corner, now: i64) -> bool {
++    if last.as_ref().is_some_and(|(o, c, at)| o == output && *c == corner && now - at < BOUNCE) {
++        return false;
++    }
++    *last = Some((output.to_string(), corner, now));
++    true
++}
++
+ pub fn activate(app: &Rc<App>, output: &str, corner: Corner) -> bool {
+     let panel = app.prefs.borrow().corners_on(output)[Corner::ALL.iter().position(|c| *c == corner).unwrap()];
+     if panel == Panel::None || (panel == Panel::Workspaces && !app.cfg.outputs.is_empty() && !app.cfg.outputs.iter().any(|o| o == output)) {
+         return false;
+     }
+-    if app.edges_live(output) {
++    if app.edges_live(output) && FIRED.with_borrow_mut(|last| fire(last, output, corner, glib::monotonic_time())) {
+         match panel {
+             Panel::Workspaces => crate::spaces::show_on(app, Some(output.into())),
+             Panel::Control => crate::control::show_on(app, Some(output.into())),
++            Panel::Apps => crate::appgrid::toggle(app),
++            Panel::Windows => crate::appwindows::toggle(app),
++            Panel::Desktop => show_desktop(output.into()),
+             Panel::None => {}
+         }
+     }
+     true
+ }
+ 
++pub fn show_desktop(output: String) {
++    glib::spawn_future_local(async move {
++        let _ = gtk::gio::spawn_blocking(move || kit::wm::show_desktop(&output)).await;
++    });
++}
++
+ pub fn triggers(app: &Rc<App>, monitor: &gdk::Monitor) -> Vec<gtk::Window> {
+     let output = monitor.connector().map(|c| c.to_string()).unwrap_or_default();
+     let assignment = app.prefs.borrow().corners_on(&output);
+@@ -289,6 +312,16 @@ mod tests {
+         assert_eq!(corner_for(&own, &shared, Panel::Control), Corner::TopRight);
+     }
+ 
++    #[test]
++    fn a_corner_does_not_fire_again_at_once() {
++        let mut last = None;
++        assert!(fire(&mut last, "A", Corner::TopLeft, 1_000));
++        assert!(!fire(&mut last, "A", Corner::TopLeft, 1_000 + BOUNCE - 1));
++        assert!(fire(&mut last, "B", Corner::TopLeft, 2_000));
++        assert!(fire(&mut last, "B", Corner::TopRight, 3_000));
++        assert!(fire(&mut last, "B", Corner::TopRight, 3_000 + BOUNCE));
++    }
++
+     #[test]
+     fn panels_place_against_each_assigned_edge() {
+         let expected = [(0.0, 0.0), (300.0, 0.0), (0.0, 200.0), (300.0, 200.0)];
+diff --git a/crates/shell/src/spaces.rs b/crates/shell/src/spaces.rs
+index a1172cf..aa9dd0b 100644
+--- a/crates/shell/src/spaces.rs
++++ b/crates/shell/src/spaces.rs
+@@ -172,7 +172,8 @@ pub fn cycle(app: &Rc<App>) {
+         // Presses can come faster than the compositor reports the switch, so step from the
+         // card picked last rather than from the one it still calls active.
+         let at = s.cursor.or_else(|| s.cards.iter().find(|c| c.active).map(|c| c.idx));
+-        let next = next_used(&used, at);
++        // On the desktop no card is active: start from the first.
++        let next = next_used(&used, at.or(Some(0)));
+         if let Some((idx, _)) = next {
+             s.cursor = Some(idx);
+             for c in s.cards.iter_mut() {
+diff --git a/crates/shell/src/strip.rs b/crates/shell/src/strip.rs
+index 12f1177..2ee9824 100644
+--- a/crates/shell/src/strip.rs
++++ b/crates/shell/src/strip.rs
+@@ -154,7 +154,7 @@ impl Spaces {
+             self.span.go(n, now, 380, kit::motion::STANDARD);
+         }
+         self.list = list;
+-        self.active = active.min(self.list.len().saturating_sub(1));
++        self.active = active.min(self.list.len());
+         true
+     }
+ 
+@@ -195,7 +195,9 @@ impl Spaces {
+         let first = x0 + EDGE + PILL / 2.0;
+         let at = |i: f64| first + i * STEP;
+         let (head, tail) = self.at(now);
+-        let (lo, hi) = (head.min(tail), head.max(tail));
++        // Nothing is marked while the desktop shows.
++        let marked = self.active < self.list.len();
++        let (lo, hi) = if marked { (head.min(tail), head.max(tail)) } else { (-9.0, -9.0) };
+         // A dot joining or leaving the row grows in or shrinks away while the pill resizes.
+         let span = self.span.value(now).max(0.0);
+         for k in 0..self.list.len().max(span.ceil() as usize) {
+@@ -210,8 +212,10 @@ impl Spaces {
+             let c = at(i);
+             draw::fill(s, &draw::round(c - d / 2.0, mid - d / 2.0, d, d, d / 2.0), color);
+         }
+-        let (l, r) = (at(lo) - PILL / 2.0, at(hi) + PILL / 2.0);
+-        draw::fill(s, &draw::round(l, mid - PILL_H / 2.0, r - l, PILL_H, PILL_H / 2.0), accent);
++        if marked {
++            let (l, r) = (at(lo) - PILL / 2.0, at(hi) + PILL / 2.0);
++            draw::fill(s, &draw::round(l, mid - PILL_H / 2.0, r - l, PILL_H, PILL_H / 2.0), accent);
++        }
+     }
+ }
+ 
+diff --git a/crates/shell/src/winshot.rs b/crates/shell/src/winshot.rs
+new file mode 100644
+index 0000000..be9411a
+--- /dev/null
++++ b/crates/shell/src/winshot.rs
+@@ -0,0 +1,351 @@
++//! Still pictures of single windows, through ext-image-copy-capture on a connection of their own
++//! off the main thread. A window that can't be pictured is simply never sent.
++
++use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
++use std::time::{Duration, Instant};
++use wayland_client::protocol::{wl_buffer, wl_registry, wl_shm, wl_shm_pool};
++use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, event_created_child};
++use wayland_protocols::ext::foreign_toplevel_list::v1::client::{ext_foreign_toplevel_handle_v1 as handle, ext_foreign_toplevel_list_v1 as list};
++use wayland_protocols::ext::image_capture_source::v1::client::{ext_foreign_toplevel_image_capture_source_manager_v1 as sources, ext_image_capture_source_v1 as source};
++use wayland_protocols::ext::image_copy_capture::v1::client::{ext_image_copy_capture_frame_v1 as frame, ext_image_copy_capture_manager_v1 as copier, ext_image_copy_capture_session_v1 as session};
++
++/// The longest side a picture is kept at; larger windows are scaled down.
++const LARGEST: usize = 1600;
++const TIMEOUT: Duration = Duration::from_secs(1);
++
++/// A window to picture.
++pub struct Want {
++    pub id: u64,
++    pub app_id: String,
++    pub title: String,
++}
++
++pub struct Picture {
++    pub id: u64,
++    pub w: i32,
++    pub h: i32,
++    pub format: gtk::gdk::MemoryFormat,
++    pub data: Vec<u8>,
++}
++
++/// What the compositor's toplevel list says of one window.
++#[derive(Default)]
++struct Top {
++    handle: Option<handle::ExtForeignToplevelHandleV1>,
++    app_id: String,
++    title: String,
++    identifier: String,
++}
++
++#[derive(Default)]
++struct Job {
++    id: u64,
++    size: (u32, u32),
++    format: Option<wl_shm::Format>,
++    constrained: bool,
++    ready: bool,
++    over: bool,
++}
++
++#[derive(Default)]
++struct St {
++    shm: Option<wl_shm::WlShm>,
++    list: Option<list::ExtForeignToplevelListV1>,
++    sources: Option<sources::ExtForeignToplevelImageCaptureSourceManagerV1>,
++    copier: Option<copier::ExtImageCopyCaptureManagerV1>,
++    tops: Vec<Top>,
++    jobs: Vec<Job>,
++}
++
++pub fn capture(wants: Vec<Want>) -> async_channel::Receiver<Picture> {
++    let (tx, rx) = async_channel::unbounded();
++    if !wants.is_empty() {
++        std::thread::spawn(move || {
++            if run(&wants, &tx).is_none() {
++                eprintln!("digit: window pictures aren't available");
++            }
++        });
++    }
++    rx
++}
++
++/// Which toplevel (by index) is each window: the same app and title, the one naming the window's
++/// address among several such, else in order. A title that changed meanwhile still matches by address.
++fn pair(wants: &[Want], tops: &[(&str, &str, &str)]) -> Vec<Option<usize>> {
++    let mut used = vec![false; tops.len()];
++    let mut out = vec![None; wants.len()];
++    for pass in 0..3 {
++        for (w, want) in wants.iter().enumerate() {
++            if out[w].is_some() {
++                continue;
++            }
++            let address = format!("{:x}", want.id);
++            let found = tops.iter().enumerate().position(|(i, &(app, title, ident))| {
++                let same = app == want.app_id && title == want.title;
++                !used[i] && match pass {
++                    0 => same && ident.contains(&address),
++                    1 => same,
++                    _ => app == want.app_id && ident.contains(&address),
++                }
++            });
++            if let Some(i) = found {
++                used[i] = true;
++                out[w] = Some(i);
++            }
++        }
++    }
++    out
++}
++
++/// `data` (4 bytes a pixel, no padding) averaged down so that neither side is over `limit`.
++fn shrink(data: Vec<u8>, w: usize, h: usize, limit: usize) -> (Vec<u8>, usize, usize) {
++    let k = w.max(h).div_ceil(limit).max(1);
++    if k == 1 {
++        return (data, w, h);
++    }
++    let (sw, sh) = ((w / k).max(1), (h / k).max(1));
++    let mut out = vec![0; sw * sh * 4];
++    for y in 0..sh {
++        for x in 0..sw {
++            let mut sum = [0u32; 4];
++            let mut n = 0;
++            for yy in y * k..(y * k + k).min(h) {
++                for xx in x * k..(x * k + k).min(w) {
++                    for (c, v) in sum.iter_mut().zip(&data[(yy * w + xx) * 4..][..4]) {
++                        *c += *v as u32;
++                    }
++                    n += 1;
++                }
++            }
++            for (o, c) in out[(y * sw + x) * 4..][..4].iter_mut().zip(sum) {
++                *o = (c / n) as u8;
++            }
++        }
++    }
++    (out, sw, sh)
++}
++
++/// The GDK name of a wl_shm format this reads.
++fn memory(f: wl_shm::Format) -> Option<gtk::gdk::MemoryFormat> {
++    use gtk::gdk::MemoryFormat as M;
++    match f {
++        wl_shm::Format::Argb8888 => Some(M::B8g8r8a8Premultiplied),
++        wl_shm::Format::Xrgb8888 => Some(M::B8g8r8x8),
++        wl_shm::Format::Abgr8888 => Some(M::R8g8b8a8Premultiplied),
++        wl_shm::Format::Xbgr8888 => Some(M::R8g8b8x8),
++        _ => None,
++    }
++}
++
++/// A shared-memory buffer the compositor copies a window into.
++struct Shm {
++    fd: OwnedFd,
++    len: usize,
++    buffer: wl_buffer::WlBuffer,
++}
++
++impl Shm {
++    fn new(shm: &wl_shm::WlShm, qh: &QueueHandle<St>, (w, h): (u32, u32), format: wl_shm::Format) -> Option<Shm> {
++        let len = (w as usize).checked_mul(h as usize)?.checked_mul(4).filter(|&l| l > 0 && l <= i32::MAX as usize)?;
++        // SAFETY: memfd_create returns a new descriptor that nothing else owns.
++        let fd = unsafe {
++            let raw = libc::memfd_create(c"digit-windows".as_ptr(), libc::MFD_CLOEXEC);
++            if raw < 0 {
++                return None;
++            }
++            OwnedFd::from_raw_fd(raw)
++        };
++        // SAFETY: sizes the descriptor owned above.
++        if unsafe { libc::ftruncate(fd.as_raw_fd(), len as libc::off_t) } != 0 {
++            return None;
++        }
++        let pool = shm.create_pool(fd.as_fd(), len as i32, qh, ());
++        let buffer = pool.create_buffer(0, w as i32, h as i32, w as i32 * 4, format, qh, ());
++        pool.destroy();
++        Some(Shm { fd, len, buffer })
++    }
++
++    fn read(&self) -> Option<Vec<u8>> {
++        use std::io::Read;
++        let mut data = Vec::with_capacity(self.len);
++        std::fs::File::from(self.fd.try_clone().ok()?).take(self.len as u64).read_to_end(&mut data).ok()?;
++        (data.len() == self.len).then_some(data)
++    }
++}
++
++/// Handles events until there are some or `until` passes; false then, and when the connection fails.
++fn pump(queue: &mut EventQueue<St>, st: &mut St, until: Instant) -> bool {
++    match queue.dispatch_pending(st) {
++        Ok(0) => {}
++        r => return r.is_ok(),
++    }
++    let left = until.saturating_duration_since(Instant::now());
++    if left.is_zero() || queue.flush().is_err() {
++        return false;
++    }
++    let Some(guard) = queue.prepare_read() else { return true };
++    let mut fd = libc::pollfd { fd: guard.connection_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 };
++    // SAFETY: one valid pollfd, for a descriptor the guard keeps open.
++    if unsafe { libc::poll(&mut fd, 1, left.as_millis().max(1) as i32) } <= 0 {
++        return false;
++    }
++    guard.read().is_ok() && queue.dispatch_pending(st).is_ok()
++}
++
++fn run(wants: &[Want], tx: &async_channel::Sender<Picture>) -> Option<()> {
++    let until = Instant::now() + TIMEOUT;
++    let conn = Connection::connect_to_env().ok()?;
++    let mut queue = conn.new_event_queue::<St>();
++    let qh = queue.handle();
++    let _registry = conn.display().get_registry(&qh, ());
++    let mut st = St::default();
++    queue.roundtrip(&mut st).ok()?;
++    // The toplevels, then what each says of itself.
++    queue.roundtrip(&mut st).ok()?;
++    let (shm, sources, copier) = (st.shm.clone()?, st.sources.clone()?, st.copier.clone()?);
++    st.list.as_ref()?;
++    let tops: Vec<(&str, &str, &str)> = st.tops.iter().map(|t| (t.app_id.as_str(), t.title.as_str(), t.identifier.as_str())).collect();
++    let found = pair(wants, &tops);
++    let mut sessions = Vec::new();
++    for (want, at) in wants.iter().zip(found) {
++        let Some(handle) = at.and_then(|i| st.tops[i].handle.clone()) else { continue };
++        let i = st.jobs.len();
++        st.jobs.push(Job { id: want.id, ..Default::default() });
++        let source = sources.create_source(&handle, &qh, ());
++        sessions.push(copier.create_session(&source, copier::Options::empty(), &qh, i));
++        source.destroy();
++    }
++    let mut frames: Vec<Option<(frame::ExtImageCopyCaptureFrameV1, Shm)>> = sessions.iter().map(|_| None).collect();
++    while st.jobs.iter().any(|j| !j.over) {
++        for (i, job) in st.jobs.iter_mut().enumerate() {
++            if job.over {
++                continue;
++            }
++            if job.constrained && frames[i].is_none() {
++                let Some(buffer) = job.format.and_then(|f| Shm::new(&shm, &qh, job.size, f)) else {
++                    job.over = true;
++                    continue;
++                };
++                let frame = sessions[i].create_frame(&qh, i);
++                frame.attach_buffer(&buffer.buffer);
++                frame.damage_buffer(0, 0, job.size.0 as i32, job.size.1 as i32);
++                frame.capture();
++                frames[i] = Some((frame, buffer));
++            }
++            if job.ready {
++                job.over = true;
++                let (w, h) = (job.size.0 as usize, job.size.1 as usize);
++                let data = frames[i].as_ref().and_then(|(_, b)| b.read());
++                if let (Some(data), Some(format)) = (data, job.format.and_then(memory)) {
++                    let (data, w, h) = shrink(data, w, h, LARGEST);
++                    let _ = tx.send_blocking(Picture { id: job.id, w: w as i32, h: h as i32, format, data });
++                }
++            }
++        }
++        if st.jobs.iter().all(|j| j.over) || !pump(&mut queue, &mut st, until) {
++            break;
++        }
++    }
++    for (frame, buffer) in frames.into_iter().flatten() {
++        frame.destroy();
++        buffer.buffer.destroy();
++    }
++    for session in sessions {
++        session.destroy();
++    }
++    let _ = conn.flush();
++    Some(())
++}
++
++impl Dispatch<wl_registry::WlRegistry, ()> for St {
++    fn event(s: &mut Self, r: &wl_registry::WlRegistry, e: wl_registry::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
++        if let wl_registry::Event::Global { name, interface, .. } = e {
++            match interface.as_str() {
++                "wl_shm" => s.shm = Some(r.bind(name, 1, qh, ())),
++                "ext_foreign_toplevel_list_v1" => s.list = Some(r.bind(name, 1, qh, ())),
++                "ext_foreign_toplevel_image_capture_source_manager_v1" => s.sources = Some(r.bind(name, 1, qh, ())),
++                "ext_image_copy_capture_manager_v1" => s.copier = Some(r.bind(name, 1, qh, ())),
++                _ => {}
++            }
++        }
++    }
++}
++
++impl Dispatch<list::ExtForeignToplevelListV1, ()> for St {
++    fn event(s: &mut Self, _: &list::ExtForeignToplevelListV1, e: list::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
++        if let list::Event::Toplevel { toplevel } = e {
++            s.tops.push(Top { handle: Some(toplevel), ..Default::default() });
++        }
++    }
++
++    event_created_child!(St, list::ExtForeignToplevelListV1, [list::EVT_TOPLEVEL_OPCODE => (handle::ExtForeignToplevelHandleV1, ())]);
++}
++
++impl Dispatch<handle::ExtForeignToplevelHandleV1, ()> for St {
++    fn event(s: &mut Self, h: &handle::ExtForeignToplevelHandleV1, e: handle::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
++        let Some(top) = s.tops.iter_mut().find(|t| t.handle.as_ref() == Some(h)) else { return };
++        match e {
++            handle::Event::AppId { app_id } => top.app_id = app_id,
++            handle::Event::Title { title } => top.title = title,
++            handle::Event::Identifier { identifier } => top.identifier = identifier,
++            _ => {}
++        }
++    }
++}
++
++impl Dispatch<session::ExtImageCopyCaptureSessionV1, usize> for St {
++    fn event(s: &mut Self, _: &session::ExtImageCopyCaptureSessionV1, e: session::Event, i: &usize, _: &Connection, _: &QueueHandle<Self>) {
++        let Some(job) = s.jobs.get_mut(*i) else { return };
++        match e {
++            session::Event::BufferSize { width, height } => job.size = (width, height),
++            session::Event::ShmFormat { format: WEnum::Value(f) } if memory(f).is_some() && job.format.is_none() => job.format = Some(f),
++            session::Event::Done => job.constrained = true,
++            session::Event::Stopped => job.over = true,
++            _ => {}
++        }
++    }
++}
++
++impl Dispatch<frame::ExtImageCopyCaptureFrameV1, usize> for St {
++    fn event(s: &mut Self, _: &frame::ExtImageCopyCaptureFrameV1, e: frame::Event, i: &usize, _: &Connection, _: &QueueHandle<Self>) {
++        let Some(job) = s.jobs.get_mut(*i) else { return };
++        match e {
++            frame::Event::Ready => job.ready = true,
++            frame::Event::Failed { .. } => job.over = true,
++            _ => {}
++        }
++    }
++}
++
++macro_rules! ignore {
++    ($($t:ty),*) => {
++        $(impl Dispatch<$t, ()> for St {
++            fn event(_: &mut Self, _: &$t, _: <$t as wayland_client::Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
++        })*
++    };
++}
++ignore!(wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer, sources::ExtForeignToplevelImageCaptureSourceManagerV1, source::ExtImageCaptureSourceV1, copier::ExtImageCopyCaptureManagerV1);
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn want(id: u64, title: &str) -> Want {
++        Want { id, app_id: "term".into(), title: title.into() }
++    }
++
++    #[test]
++    fn windows_pair_by_title_then_address_then_order() {
++        let tops = [("term", "sh", "x-bb"), ("term", "vim", "x-cc"), ("term", "sh", "x-aa"), ("web", "sh", "x-dd")];
++        assert_eq!(pair(&[want(0xaa, "sh"), want(0xbb, "sh"), want(0xee, "vim")], &tops), [Some(2), Some(0), Some(1)]);
++        assert_eq!(pair(&[want(1, "sh"), want(2, "sh"), want(3, "sh")], &tops), [Some(0), Some(2), None]);
++        assert_eq!(pair(&[want(0xcc, "renamed")], &tops), [Some(1)]);
++    }
++
++    #[test]
++    fn large_pictures_are_averaged_down() {
++        let data: Vec<u8> = [[0u8; 4], [100; 4], [200; 4], [100; 4]].concat();
++        assert_eq!(shrink(data.clone(), 2, 2, 1), (vec![100; 4], 1, 1));
++        assert_eq!(shrink(data.clone(), 2, 2, 2), (data, 2, 2));
++    }
++}

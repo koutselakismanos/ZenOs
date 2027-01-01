@@ -1,0 +1,32 @@
+#!/bin/bash
+# Digit (https://digit.rocks, MIT) with the additions for this desktop.
+#   bash zen-digit.sh              build and install it
+#   bash zen-digit.sh --original   the same version of Digit without the additions
+set -euo pipefail
+base=db003c3cd28a009d63af75fe241bffd431f7aa7e
+self=$(realpath "$0")
+src=${XDG_CACHE_HOME:-$HOME/.cache}/zen-digit
+[ "$(id -u)" != 0 ] || { echo "Run this as yourself, not with sudo. It asks for your password when it needs it."; exit 1; }
+if rpm -q digit digit-git >/dev/null 2>&1; then
+    echo "Digit is installed as a package. Remove it first: sudo dnf remove digit digit-git"; exit 1
+fi
+echo "1/4  Tools"
+sudo dnf -y install git make gcc cargo gtk4-devel gtk4-layer-shell-devel wayland-devel pam-devel \
+    wtype slurp playerctl upower polkit gvfs xdg-desktop-portal-gtk
+echo "2/4  Digit's source"
+[ -d "$src/.git" ] || git clone -q https://github.com/altugcetin/digit "$src"
+cd "$src"
+git cat-file -e "$base" 2>/dev/null || git fetch -q origin "$base"
+git checkout -qf "$base"
+git clean -qfd -e target
+if [ "${1:-}" != --original ]; then
+    sed '1,/^__PATCH__$/d' "$self" | base64 -d | gunzip | git apply
+fi
+echo "3/4  Building (the first time takes a while)"
+# Each compiler job can need about 1.5 GB: fewer at once on a small virtual machine.
+jobs=$(awk '/^MemTotal/ {n = int($2 / 1572864); print n < 1 ? 1 : n}' /proc/meminfo)
+CARGO_BUILD_JOBS=$((jobs < $(nproc) ? jobs : $(nproc))) make
+echo "4/4  Installing"
+sudo make install
+echo "Done. Log out and back in, and choose \"Hyprland with Digit\"."
+exit 0
